@@ -35,9 +35,21 @@ T1OPS = "t1ops@unilinktransportation.com"
 # every e-mail goes to Jaime Anaya acting as the customer, From Magaly, CC
 # t1ops, BCC dfrodriguez. Applied unless CUSTOMER_STATUS_EMAIL_LIVE is set,
 # and ALWAYS for an admin's manual test send.
-TEST_TO: tuple[str, ...] = ("janaya@unilinktransportation.com",)
+JAIME = "janaya@unilinktransportation.com"
+DIEGO = "dfrodriguez@unilinktransportation.com"
+TEST_TO: tuple[str, ...] = (JAIME,)
 TEST_CC: tuple[str, ...] = (T1OPS,)
-TEST_BCC: tuple[str, ...] = ("dfrodriguez@unilinktransportation.com",)
+TEST_BCC: tuple[str, ...] = (DIEGO,)
+
+# ✅ LIVE (request 2026-11-30, Ops confirmed): from 2026-12-01 08:00 CST the real
+# customer list is To; every UNILINK address of the test routing stays copied —
+# Jaime moves from To to CC, t1ops stays CC, dfrodriguez stays BCC.
+LIVE_CC: tuple[str, ...] = (T1OPS, JAIME)
+LIVE_BCC: tuple[str, ...] = (DIEGO,)
+
+# Every send hour, CST, every day (request 2026-11-30: 07:00 → 08:00, DONNA's
+# 15:00 → 16:00, so all four reports share one schedule).
+SCHEDULE: tuple[int, ...] = (2, 8, 12, 16, 22)
 
 # Zone names chosen for stability on older tzdata: Juárez has followed US
 # Mountain time (≡ America/Denver) since 2022, Chihuahua city follows UTC-6
@@ -67,7 +79,7 @@ class CustomerReport:
     destinations: tuple[Destination, ...]
     send_hours: tuple[int, ...]       # CST hours, every day
     to: tuple[str, ...]               # the REAL customer list — used only when live
-    cc: tuple[str, ...] = (T1OPS,)
+    cc: tuple[str, ...] = LIVE_CC
     send_from: str = SEND_FROM
 
 
@@ -84,7 +96,7 @@ REPORTS: tuple[CustomerReport, ...] = (
         key="pca-donna",
         subject="DONNA REPORT",
         destinations=(Destination("PCADDOTX", ("PCA DONNA",)),),
-        send_hours=(2, 7, 12, 15, 22),  # 3:00 PM — the only report not at 4 PM
+        send_hours=SCHEDULE,
         to=("fhernandez@packagingcorp.com", "MarinaOlivarez@packagingcorp.com"),
     ),
     CustomerReport(
@@ -106,7 +118,7 @@ REPORTS: tuple[CustomerReport, ...] = (
             Destination("NEFAZAJA", ("NEFAB",), tz=TZ_MX_CENTRAL),
             Destination("PARQTLJA", ("PARQUE ADVANCE AEROPUERTO/ ALPI CORR",), tz=TZ_MX_CENTRAL),
         ),
-        send_hours=(2, 7, 12, 16, 22),
+        send_hours=SCHEDULE,
         to=_PCA_TEAM,
     ),
     CustomerReport(
@@ -119,7 +131,7 @@ REPORTS: tuple[CustomerReport, ...] = (
             Destination("TECNCHCI", ("TECNO CORRUGADOS",), tz=TZ_MX_CENTRAL),
             Destination("PCAEELTX", ("PCA EL PASO",), tz=TZ_MOUNTAIN_US),
         ),
-        send_hours=(2, 7, 12, 16, 22),
+        send_hours=SCHEDULE,
         to=_PCA_TEAM,
     ),
     CustomerReport(
@@ -131,12 +143,18 @@ REPORTS: tuple[CustomerReport, ...] = (
             Destination("AGEBRETM", ("AGE BOX DE MEXICO",), tz=TZ_MATAMOROS),
             Destination("WOORRETM", ("WOORI - BO KWANG PRINTING S.A. DE C.V.",), tz=TZ_MATAMOROS),
         ),
-        send_hours=(2, 7, 12, 16, 22),
+        send_hours=SCHEDULE,
         to=_PCA_TEAM,
     ),
 )
 
 REPORTS_BY_KEY: dict[str, CustomerReport] = {r.key: r for r in REPORTS}
+
+# The ONLY non-company addresses this feature may mail: the customer lists above,
+# exact addresses (lower-cased), never a domain. ``msgraph_mailer.send_mail``
+# exempts exactly these from the company-domain guard, and only when the sender
+# passes them (live routing). Built from code, never from env or a request.
+CUSTOMER_ADDRESSES: frozenset[str] = frozenset(a.lower() for r in REPORTS for a in r.to)
 
 # Every hour any report sends — the scheduler's CronTrigger fires on these.
 SEND_HOURS: tuple[int, ...] = tuple(sorted({h for r in REPORTS for h in r.send_hours}))

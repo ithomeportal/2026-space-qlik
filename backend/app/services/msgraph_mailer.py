@@ -121,6 +121,20 @@ def _to_recipients(addresses: Iterable[str]) -> list[dict[str, dict[str, str]]]:
     return [{"emailAddress": {"address": a}} for a in addresses if a]
 
 
+def _partition(addresses: list[str], exempt: frozenset[str]) -> tuple[list[str], list[str]]:
+    """``partition_recipients`` plus a per-call set of exact exempt addresses."""
+    if not exempt:
+        return partition_recipients(addresses)
+    allowed: list[str] = []
+    rest: list[str] = []
+    for a in addresses:
+        (allowed if a.strip().lower() in exempt else rest).append(a)
+    ok, blocked = partition_recipients(rest)
+    # Keep the caller's order: exempt and company addresses interleave as given.
+    keep = set(allowed) | set(ok)
+    return [a for a in addresses if a in keep], blocked
+
+
 async def send_mail(
     *,
     tenant_id: str,
@@ -133,8 +147,14 @@ async def send_mail(
     cc: Optional[Iterable[str]] = None,
     bcc: Optional[Iterable[str]] = None,
     save_to_sent: bool = True,
+    extra_allowed_addresses: Iterable[str] = (),
 ) -> dict[str, Any]:
     """Send one HTML email via Microsoft Graph and return a diagnostic dict.
+
+    ``extra_allowed_addresses`` exempts EXACT addresses (never a domain) from
+    the company-domain guard for this one call — a customer-facing feature
+    passes its own code-defined customer list (customer_status_email,
+    2026-11-30). Every other recipient is still guarded.
 
     Never raises on send failure — returns ``{"sent": False, "reason": ...}``
     so the caller (scheduler) can log without crashing the cron job.
@@ -155,7 +175,8 @@ async def send_mail(
     # real UNILINK mailbox, and two admin endpoints feed it recipients straight
     # from query parameters. Enforcing here covers every caller; the rejected
     # *domain* is logged, never the address.
-    to_list, blocked_to = partition_recipients(to_list)
+    exempt = frozenset(a.strip().lower() for a in extra_allowed_addresses if a and a.strip())
+    to_list, blocked_to = _partition(to_list, exempt)
     if not to_list:
         logger.error(
             "Graph sendMail blocked: no company-domain recipient (%s)",
@@ -178,8 +199,8 @@ async def send_mail(
         },
         "saveToSentItems": bool(save_to_sent),
     }
-    cc_list, blocked_cc = partition_recipients([a for a in (cc or []) if a])
-    bcc_list, blocked_bcc = partition_recipients([a for a in (bcc or []) if a])
+    cc_list, blocked_cc = _partition([a for a in (cc or []) if a], exempt)
+    bcc_list, blocked_bcc = _partition([a for a in (bcc or []) if a], exempt)
     dropped = [d for d in (blocked_to + blocked_cc + blocked_bcc)]
     if dropped:
         logger.error(

@@ -146,3 +146,33 @@ def test_send_notification_without_creds_is_not_sent(monkeypatch):
     assert gm.graph_configured() is False
     out = asyncio.run(gm.send_notification(to=OK_TO, subject="S", html_body="h"))
     assert out["sent"] is False and out["reason"] == "missing_graph_config"
+
+
+# --- per-call exact-address exemption (customer_status_email go-live 2026-11-30)
+
+def _addrs(msg, key):
+    return [r["emailAddress"]["address"] for r in msg.get(key, [])]
+
+
+def test_exempt_addresses_pass_and_nothing_else_on_their_domain_does(graph, caplog):
+    g = graph(httpx.Response(202))
+    out = _send(
+        to=["WendyCasas@packagingcorp.com", "intruder@packagingcorp.com"],
+        cc=["t1ops@unilinktransportation.com", "cc-intruder@packagingcorp.com"],
+        bcc=["someone@gmail.com"],
+        extra_allowed_addresses=["wendycasas@packagingcorp.com"],  # case-insensitive
+    )
+    assert out["sent"] is True
+    msg = json.loads(g.sends[0].content)["message"]
+    assert _addrs(msg, "toRecipients") == ["WendyCasas@packagingcorp.com"]
+    assert _addrs(msg, "ccRecipients") == ["t1ops@unilinktransportation.com"]
+    assert "bccRecipients" not in msg
+    logged = " ".join(r.getMessage() for r in caplog.records)
+    assert "packagingcorp.com" in logged and "intruder@" not in logged
+
+
+def test_without_the_exemption_a_customer_address_is_still_blocked(graph):
+    g = graph()
+    out = _send(to=["WendyCasas@packagingcorp.com"])
+    assert out["sent"] is False and out["reason"] == "recipient_domain_not_allowed"
+    assert g.sends == []

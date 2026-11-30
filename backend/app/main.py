@@ -534,7 +534,7 @@ async def _scheduled_customer_status_emails():
 
     Fires at every CST hour any of the 4 reports sends; ``run_slot`` sends the
     reports due that hour, ONCE (claimed in customer_status_email_log), to the
-    TEST recipients unless CUSTOMER_STATUS_EMAIL_LIVE. It raises when any
+    customer from CUSTOMER_STATUS_EMAIL_LIVE_FROM (else TEST). It raises when any
     report failed — logged here and re-raised so APScheduler records the
     failure instead of a clean run (cron-job-debug §5)."""
     from app.services.customer_status_email.sender import run_slot
@@ -2120,7 +2120,7 @@ async def lifespan(app: FastAPI):
         logger.warning("Ops Portal Team digest NOT scheduled — missing env vars")
 
     # PCA customer load-status e-mails — 5 sends/day per report at fixed CST
-    # hours (DONNA 3 PM, the others 4 PM). Needs the gold pool + MS Graph.
+    # hours (all four 02/08/12/16/22 since 2026-11-30). Needs the gold pool + MS Graph.
     if (
         settings.SAVINGS_DATABASE_URL
         and settings.MS_TENANT_ID
@@ -2159,9 +2159,10 @@ async def lifespan(app: FastAPI):
             misfire_grace_time=600,
         )
         logger.info(
-            "Scheduled PCA customer status e-mails at %s:00 CST (live=%s)",
+            "Scheduled PCA customer status e-mails at %s:00 CST (live=%s, live_from=%s)",
             ",".join(str(h) for h in SEND_HOURS),
             settings.CUSTOMER_STATUS_EMAIL_LIVE,
+            settings.CUSTOMER_STATUS_EMAIL_LIVE_FROM or "unset",
         )
     else:
         logger.warning("PCA customer status e-mails NOT scheduled — missing env vars")
@@ -2231,7 +2232,7 @@ async def lifespan(app: FastAPI):
         "daily_projection_snapshot": "Team Monthly Projection history, 02:45 CST",
         "daily_dfw_bonus_roster_sync": "Bonus DFW roster from Time-off, 05:00 CST",
         "daily_dpc_cutoff_snapshot": "Division Payment month-close snapshot, 00:15 CST",
-        "customer_status_emails": "PCA customer load-status e-mails, 02/07/12/15/16/22 CST",
+        "customer_status_emails": "PCA customer load-status e-mails, 02/08/12/16/22 CST (LIVE from 2026-12-01 08:00)",
         "customer_status_email_watch": "PCA e-mail not-sent alert, :45 of each send hour",
         "daily_attrition_pipedrive": "Attrition → Pipedrive reactivation deals, 04:00 CST",
         "daily_attrition_pipedrive_watch": "Attrition → Pipedrive did-not-run alert, 05:00 CST",

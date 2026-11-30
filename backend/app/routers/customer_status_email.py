@@ -24,7 +24,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 
-from app.clock import cst_now
+from app.clock import CST, cst_now
 from app.config import settings
 from app.routers.deps import get_pool, require_admin, require_user
 from app.routers.digest_auth import CRON_IDENTITY, is_cron_bearer, require_digest_access
@@ -37,6 +37,8 @@ from app.services.customer_status_email.sender import (
     COVERAGE_TREND_SQL,
     FIRST_SEND_SQL,
     build_all,
+    is_live,
+    live_from,
     routing_for,
     send_test_now,
     test_banner,
@@ -133,7 +135,8 @@ async def activity(
         "data": {
             "rows": rows,
             "today": today_grid(today_rows, now, first_send),
-            "live": bool(settings.CUSTOMER_STATUS_EMAIL_LIVE),
+            "live": is_live(now),
+            "liveFrom": _live_from_text(),
             "enabled": bool(settings.CUSTOMER_STATUS_EMAIL_ENABLED),
             "now": now.strftime("%Y-%m-%dT%H:%M:%S"),
         },
@@ -161,12 +164,18 @@ async def coverage(request: Request, _caller: dict = Depends(_read_gate)):
     }
 
 
+def _live_from_text() -> str | None:
+    start = live_from()
+    return start.astimezone(CST).strftime("%Y-%m-%dT%H:%M:%S") if start else None
+
+
 @router.get("/reports")
 async def list_reports(_caller: dict = Depends(_read_gate)):
     return {
         "success": True,
         "data": {
-            "live": bool(settings.CUSTOMER_STATUS_EMAIL_LIVE),
+            "live": is_live(cst_now()),
+            "liveFrom": _live_from_text(),
             "enabled": bool(settings.CUSTOMER_STATUS_EMAIL_ENABLED),
             "reports": [
                 {"key": r.key, "subject": r.subject, "sendHoursCst": list(r.send_hours),
@@ -187,7 +196,7 @@ async def preview(key: str, request: Request, _caller: dict = Depends(_read_gate
     except StaleFeedError as exc:
         raise HTTPException(status_code=503, detail=f"order feed unusable: {exc}") from exc
     rc = by_key[report.key]
-    routing = routing_for(report, live=bool(settings.CUSTOMER_STATUS_EMAIL_LIVE))
+    routing = routing_for(report, live=is_live(now))
     return HTMLResponse(render(rc, now, test_banner(report, routing)))
 
 

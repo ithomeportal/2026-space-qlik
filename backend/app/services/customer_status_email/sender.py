@@ -10,11 +10,12 @@ written to the log, and the run RAISES at the end if any report failed — a
 per-item ``except: continue`` that returns normally is recorded as success.
 A stale order feed fails the slot instead of mailing yesterday's status.
 
-🛑 Routing: unless ``settings.CUSTOMER_STATUS_EMAIL_LIVE`` is set, every e-mail
-goes to the TEST recipients in ``config`` (request 2026-10-20). Manual sends
-from the admin endpoint ALWAYS use test routing. Live routing to
-@packagingcorp.com would also be refused by the company-domain guard in
-``msgraph_mailer`` today — going live needs that exemption decided first
+🛑 Routing: a slot goes to the REAL customer list when ``is_live`` — at/after
+``CUSTOMER_STATUS_EMAIL_LIVE_FROM`` (2026-12-01 08:00 CST, request 2026-11-30)
+or with ``CUSTOMER_STATUS_EMAIL_LIVE`` forcing it; before that, to the TEST
+recipients in ``config``. Manual sends from the admin endpoint ALWAYS use test
+routing. A live send passes ``config.CUSTOMER_ADDRESSES`` (exact addresses) to
+the company-domain guard in ``msgraph_mailer`` as its only exemption
 (docs/SPEC-EMAIL-DOMAIN-POLICY.md).
 """
 from __future__ import annotations
@@ -25,11 +26,13 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Optional
 
-from app.clock import cst_now
+from app.clock import CST, cst_now
 from app.config import settings
 from app.services.customer_status_email import cards as cards_mod
 from app.services.customer_status_email import data
 from app.services.customer_status_email.config import (
+    CUSTOMER_ADDRESSES,
+    LIVE_BCC,
     REPORTS_BY_KEY,
     TEST_BCC,
     TEST_CC,
@@ -126,9 +129,26 @@ class Routing:
     mode: str  # "test" | "live"
 
 
+def live_from() -> datetime | None:
+    """The CST instant live routing starts, or None when unset (TEST only)."""
+    raw = (settings.CUSTOMER_STATUS_EMAIL_LIVE_FROM or "").strip()
+    if not raw:
+        return None
+    at = datetime.fromisoformat(raw)
+    return at if at.tzinfo else at.replace(tzinfo=CST)
+
+
+def is_live(now_cst: datetime) -> bool:
+    """Does a slot at ``now_cst`` go to the customer? Forced flag, or the go-live time."""
+    if settings.CUSTOMER_STATUS_EMAIL_LIVE:
+        return True
+    start = live_from()
+    return start is not None and now_cst >= start
+
+
 def routing_for(report: CustomerReport, *, live: bool) -> Routing:
     if live:
-        return Routing(to=report.to, cc=report.cc, bcc=(), mode="live")
+        return Routing(to=report.to, cc=report.cc, bcc=LIVE_BCC, mode="live")
     return Routing(to=TEST_TO, cc=TEST_CC, bcc=TEST_BCC, mode="test")
 
 
@@ -194,6 +214,9 @@ async def deliver(rc: cards_mod.ReportCards, routing: Routing, slot_at: datetime
         bcc=list(routing.bcc),
         subject=subject_for(rc, slot_at),
         html_body=html,
+        # The customer addresses are exempt from the company-domain guard ONLY
+        # on a live send; a test send must never reach them.
+        extra_allowed_addresses=CUSTOMER_ADDRESSES if routing.mode == "live" else (),
     )
     if not result.get("sent"):
         raise RuntimeError(f"send failed: {result.get('reason')} {result.get('error', '')}".strip())
@@ -216,7 +239,7 @@ async def run_slot(app: Any, now_cst: Optional[datetime] = None) -> dict:
         # Without the log there is no send-once guarantee — refuse rather than risk duplicates.
         raise SlotRunError("analytics_hub pool unavailable; send-once log unusable")
 
-    live = bool(settings.CUSTOMER_STATUS_EMAIL_LIVE)
+    live = is_live(now_cst)
     slot = slot_key_for(now_cst)
     mode = "live" if live else "test"
     claimed: list[CustomerReport] = []

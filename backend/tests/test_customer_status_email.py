@@ -71,14 +71,15 @@ def test_every_template_destination_code_is_configured():
 
 
 def test_send_hours_match_the_schedule_table():
-    """schedules.png: DONNA sends at 3 PM, the other three at 4 PM."""
-    assert DONNA.send_hours == (2, 7, 12, 15, 22)
-    for key in ("pca-laredo", "pca-el-paso", "pca-reynosa"):
-        assert config.REPORTS_BY_KEY[key].send_hours == (2, 7, 12, 16, 22)
-    assert config.SEND_HOURS == (2, 7, 12, 15, 16, 22)
-    assert [r.key for r in config.reports_due(15)] == ["pca-donna"]
-    assert len(config.reports_due(16)) == 3 and len(config.reports_due(7)) == 4
-    assert config.reports_due(13) == ()
+    """Request 2026-11-30: 2 AM, 8 AM, 12 PM, 4 PM, 10 PM for ALL four reports
+    (07:00 → 08:00; DONNA's 15:00 → 16:00)."""
+    for report in config.REPORTS:
+        assert report.send_hours == (2, 8, 12, 16, 22), report.key
+    assert config.SEND_HOURS == (2, 8, 12, 16, 22)
+    for hour in config.SEND_HOURS:
+        assert len(config.reports_due(hour)) == 4
+    for retired in (7, 15, 13):
+        assert config.reports_due(retired) == ()
 
 
 def test_subjects_and_sender_match_the_template():
@@ -279,6 +280,84 @@ def test_live_flag_defaults_off():
     assert Settings.model_fields["CUSTOMER_STATUS_EMAIL_ENABLED"].default is True
 
 
+# --- go-live (request 2026-11-30): first customer send 2026-12-01 08:00 CST -----
+
+INTERNAL_CC = ("t1ops@unilinktransportation.com", "janaya@unilinktransportation.com")
+
+
+def test_live_routing_is_the_customer_with_every_internal_address_copied():
+    """Jaime moves from To to CC; t1ops stays CC; dfrodriguez stays BCC."""
+    for report in config.REPORTS:
+        r = sender.routing_for(report, live=True)
+        assert r.to == report.to and r.mode == "live"
+        assert all(a.endswith("@packagingcorp.com") for a in r.to)
+        assert r.cc == INTERNAL_CC
+        assert r.bcc == ("dfrodriguez@unilinktransportation.com",)
+
+
+def test_customer_addresses_are_exactly_the_configured_lists():
+    assert config.CUSTOMER_ADDRESSES == {
+        "pscwlsalesdept@packagingcorp.com", "franchescarico@packagingcorp.com",
+        "constanzamendoza@packagingcorp.com", "wendycasas@packagingcorp.com",
+        "alexandermoreno@packagingcorp.com", "fhernandez@packagingcorp.com",
+        "marinaolivarez@packagingcorp.com"}
+
+
+def test_live_from_defaults_to_the_ops_go_live_and_a_typo_fails_startup():
+    from pydantic import ValidationError
+
+    from app.config import Settings
+
+    assert Settings.model_fields["CUSTOMER_STATUS_EMAIL_LIVE_FROM"].default == "2026-12-01T08:00"
+    with pytest.raises(ValidationError):
+        Settings(CUSTOMER_STATUS_EMAIL_LIVE_FROM="tomorrow 8am")
+    assert Settings(CUSTOMER_STATUS_EMAIL_LIVE_FROM="").CUSTOMER_STATUS_EMAIL_LIVE_FROM == ""
+
+
+def test_is_live_switches_at_the_go_live_minute(monkeypatch):
+    monkeypatch.setattr(sender.settings, "CUSTOMER_STATUS_EMAIL_LIVE", False)
+    monkeypatch.setattr(sender.settings, "CUSTOMER_STATUS_EMAIL_LIVE_FROM", "2026-12-01T08:00")
+
+    def at(d, h, m=0):
+        return datetime(2026, 12, d, h, m, tzinfo=CST)
+
+    assert not sender.is_live(at(1, 2))
+    assert not sender.is_live(at(1, 7, 59))
+    assert sender.is_live(at(1, 8)) and sender.is_live(at(1, 8, 20)) and sender.is_live(at(2, 2))
+    monkeypatch.setattr(sender.settings, "CUSTOMER_STATUS_EMAIL_LIVE_FROM", "")
+    assert not sender.is_live(at(9, 8))  # unset = TEST forever
+    monkeypatch.setattr(sender.settings, "CUSTOMER_STATUS_EMAIL_LIVE", True)
+    assert sender.is_live(at(1, 2))  # the flag forces live
+
+
+def test_go_live_day_02_is_test_and_08_is_the_first_customer_send(patched, monkeypatch):
+    monkeypatch.setattr(sender.settings, "CUSTOMER_STATUS_EMAIL_LIVE_FROM", "2026-12-01T08:00")
+    hub = _Hub()
+    night = asyncio.run(sender.run_slot(_app(hub), datetime(2026, 12, 1, 2, 0, tzinfo=CST)))
+    assert night["mode"] == "test" and len(patched) == 4
+    assert all(m["to"] == ["janaya@unilinktransportation.com"] for m in patched)
+    assert all("TEST" in m["html_body"] for m in patched)
+
+    morning = asyncio.run(sender.run_slot(_app(hub), datetime(2026, 12, 1, 8, 0, tzinfo=CST)))
+    assert morning["mode"] == "live" and len(patched) == 8
+    for m in patched[4:]:
+        report = next(r for r in config.REPORTS if m["subject"].startswith(r.subject))
+        assert m["to"] == list(report.to)
+        assert m["cc"] == list(INTERNAL_CC)
+        assert m["bcc"] == ["dfrodriguez@unilinktransportation.com"]
+        assert m["extra_allowed_addresses"] == config.CUSTOMER_ADDRESSES
+        assert "TEST" not in m["html_body"]
+    assert hub.rows[("pca-donna", "2026-12-01 08")]["mode"] == "live"
+    assert hub.rows[("pca-donna", "2026-12-01 02")]["mode"] == "test"
+
+
+def test_manual_send_after_go_live_is_still_test_routing(patched, monkeypatch):
+    monkeypatch.setattr(sender.settings, "CUSTOMER_STATUS_EMAIL_LIVE_FROM", "2000-01-01T00:00")
+    asyncio.run(sender.send_test_now(_app(_Hub()), "pca-laredo"))
+    assert patched[0]["to"] == ["janaya@unilinktransportation.com"]
+    assert not patched[0]["extra_allowed_addresses"]
+
+
 class _HubConn:
     def __init__(self, hub):
         self.hub = hub
@@ -343,14 +422,16 @@ def test_slot_sends_due_reports_once_to_test_routing(patched):
     hub = _Hub()
     at_four = datetime(2026, 10, 20, 16, 0, tzinfo=CST)
     result = asyncio.run(sender.run_slot(_app(hub), at_four))
-    assert result["sent"] == ["pca-el-paso", "pca-laredo", "pca-reynosa"]
-    assert len(patched) == 3
+    assert result["sent"] == ["pca-donna", "pca-el-paso", "pca-laredo", "pca-reynosa"]
+    assert len(patched) == 4
     assert all(m["to"] == ["janaya@unilinktransportation.com"] for m in patched)
+    # A test send never exempts the customer addresses from the domain guard.
+    assert all(not m["extra_allowed_addresses"] for m in patched)
     assert all(m["from_address"] == "mvazquez@unilinktransportation.com" for m in patched)
     assert {v["status"] for v in hub.rows.values()} == {"sent"}
     # The same slot again (restart, misfire replay, 2nd instance) sends nothing.
     again = asyncio.run(sender.run_slot(_app(hub), at_four))
-    assert "already sent" in again["skipped"] and len(patched) == 3
+    assert "already sent" in again["skipped"] and len(patched) == 4
 
 
 def test_a_failed_report_is_logged_and_the_run_raises(patched, monkeypatch):
@@ -364,7 +445,7 @@ def test_a_failed_report_is_logged_and_the_run_raises(patched, monkeypatch):
     hub = _Hub()
     with pytest.raises(sender.SlotRunError):
         asyncio.run(sender.run_slot(_app(hub), datetime(2026, 10, 20, 16, 0, tzinfo=CST)))
-    assert len(patched) == 2  # the other two still went out
+    assert len(patched) == 3  # the other three still went out
     assert hub.rows[("pca-laredo", "2026-10-20 16")]["status"] == "failed"
 
 
@@ -375,13 +456,13 @@ def test_a_stale_feed_fails_the_slot_without_mailing(patched, monkeypatch):
     monkeypatch.setattr(sender, "build_all", stale)
     hub = _Hub()
     with pytest.raises(sender.SlotRunError):
-        asyncio.run(sender.run_slot(_app(hub), datetime(2026, 10, 20, 7, 0, tzinfo=CST)))
+        asyncio.run(sender.run_slot(_app(hub), datetime(2026, 10, 20, 8, 0, tzinfo=CST)))
     assert patched == [] and {v["status"] for v in hub.rows.values()} == {"failed"}
 
 
 def test_no_hub_pool_means_no_send(patched):
     with pytest.raises(sender.SlotRunError):
-        asyncio.run(sender.run_slot(_app(None), datetime(2026, 10, 20, 7, 0, tzinfo=CST)))
+        asyncio.run(sender.run_slot(_app(None), datetime(2026, 10, 20, 8, 0, tzinfo=CST)))
     assert patched == []
 
 
@@ -389,7 +470,7 @@ def test_disabled_and_off_hours_send_nothing(patched, monkeypatch):
     assert "no report due" in asyncio.run(
         sender.run_slot(_app(_Hub()), datetime(2026, 10, 20, 13, 0, tzinfo=CST)))["skipped"]
     monkeypatch.setattr(sender.settings, "CUSTOMER_STATUS_EMAIL_ENABLED", False)
-    assert asyncio.run(sender.run_slot(_app(_Hub()), datetime(2026, 10, 20, 7, 0, tzinfo=CST))) \
+    assert asyncio.run(sender.run_slot(_app(_Hub()), datetime(2026, 10, 20, 8, 0, tzinfo=CST))) \
         == {"skipped": "disabled"}
     assert patched == []
 
@@ -517,9 +598,9 @@ def test_a_failed_slot_is_retried_at_20_past_and_a_sent_one_is_not(patched, monk
     hub = _Hub()
     with pytest.raises(sender.SlotRunError):
         asyncio.run(sender.run_slot(_app(hub), datetime(2026, 10, 20, 16, 0, tzinfo=CST)))
-    assert len(patched) == 2
+    assert len(patched) == 3
     retry = asyncio.run(sender.run_slot(_app(hub), datetime(2026, 10, 20, 16, 20, tzinfo=CST)))
-    assert retry["sent"] == ["pca-laredo"] and len(patched) == 3
+    assert retry["sent"] == ["pca-laredo"] and len(patched) == 4
     assert {v["status"] for v in hub.rows.values()} == {"sent"}
 
 
@@ -537,7 +618,7 @@ def test_dst_spring_forward_03_00_firing_is_the_02_00_slot():
 
 def test_naive_clock_is_rejected(patched):
     with pytest.raises(ValueError):
-        asyncio.run(sender.run_slot(_app(_Hub()), datetime(2026, 10, 20, 7, 0)))
+        asyncio.run(sender.run_slot(_app(_Hub()), datetime(2026, 10, 20, 8, 0)))
     with pytest.raises(ValueError):
         cards.assign([], {}, datetime(2026, 10, 20, 7, 0))
 
@@ -578,7 +659,7 @@ def test_today_grid_marks_sent_failed_missed_and_upcoming():
     from app.routers.customer_status_email import today_grid
 
     rows = [
-        {"report_key": "pca-donna", "slot_key": "2026-10-20 07", "status": "sent",
+        {"report_key": "pca-donna", "slot_key": "2026-10-20 08", "status": "sent",
          "finished_at": "2026-10-20T07:00:05"},
         {"report_key": "pca-donna", "slot_key": "2026-10-20 12", "status": "failed",
          "finished_at": "2026-10-20T12:00:09"},
@@ -587,7 +668,7 @@ def test_today_grid_marks_sent_failed_missed_and_upcoming():
     donna = next(r for r in today_grid(rows, at, "2026-10-01T00:00:00") if r["key"] == "pca-donna")
     states = {s["hour"]: s["status"] for s in donna["slots"]}
     # 02:00 has no row 45+ min later ⇒ MISSED (the job never ran) — absence is not health.
-    assert states == {2: "missed", 7: "sent", 12: "failed", 15: "upcoming", 22: "upcoming"}
+    assert states == {2: "missed", 8: "sent", 12: "failed", 16: "upcoming", 22: "upcoming"}
     early = {s["hour"]: s["status"] for s in
              next(r for r in today_grid([], datetime(2026, 10, 20, 2, 30, tzinfo=CST),
                                         "2026-10-01T00:00:00")
@@ -597,7 +678,7 @@ def test_today_grid_marks_sent_failed_missed_and_upcoming():
     golive = {s["hour"]: s["status"] for s in
               next(r for r in today_grid([], at, "2026-10-20T12:38:58")
                    if r["key"] == "pca-donna")["slots"]}
-    assert golive[2] == golive[7] == golive[12] == "not_live" and golive[15] == "upcoming"
+    assert golive[2] == golive[8] == golive[12] == "not_live" and golive[16] == "upcoming"
 
 
 def test_activity_sql_reads_the_log_newest_first_in_cst():
@@ -667,12 +748,12 @@ def test_a_report_with_no_loads_is_skipped_not_sent(patched, monkeypatch):
 
     monkeypatch.setattr(sender, "build_all", donna_empty)
     hub = _Hub()
-    result = asyncio.run(sender.run_slot(_app(hub), datetime(2026, 10, 20, 7, 0, tzinfo=CST)))
+    result = asyncio.run(sender.run_slot(_app(hub), datetime(2026, 10, 20, 8, 0, tzinfo=CST)))
     assert result["skipped"] == ["pca-donna"] and len(result["sent"]) == 3
     assert not any("DONNA" in m["subject"] for m in patched)
-    assert hub.rows[("pca-donna", "2026-10-20 07")]["status"] == "skipped"
+    assert hub.rows[("pca-donna", "2026-10-20 08")]["status"] == "skipped"
     # A skipped slot is final — the :20 firing does not retake it.
-    asyncio.run(sender.run_slot(_app(hub), datetime(2026, 10, 20, 7, 20, tzinfo=CST)))
+    asyncio.run(sender.run_slot(_app(hub), datetime(2026, 10, 20, 8, 20, tzinfo=CST)))
     assert len(patched) == 3
 
 
@@ -708,6 +789,7 @@ class _WatchHub(_Hub):
 
 def test_watch_alerts_on_failed_stuck_and_never_ran(patched):
     rows = [
+        {"slot_key": "2026-10-20 16", "report_key": "pca-donna", "status": "sent", "error": None},
         {"slot_key": "2026-10-20 16", "report_key": "pca-laredo", "status": "sent", "error": None},
         {"slot_key": "2026-10-20 16", "report_key": "pca-el-paso", "status": "skipped", "error": None},
         {"slot_key": "2026-10-20 16", "report_key": "pca-reynosa", "status": "failed",
@@ -721,17 +803,18 @@ def test_watch_alerts_on_failed_stuck_and_never_ran(patched):
     assert "NOT sent" in mail["subject"] and "2026-10-20 16" in mail["subject"]
     assert mail["to"] == ["dfrodriguez@unilinktransportation.com", "t1ops@unilinktransportation.com"]
     assert "graph_status_500" in mail["html_body"]
-    # 15:00 is DONNA's slot; no row at all = the job never ran.
+    # No row at all = the job never ran — every report due at 22:00 is named.
     out = asyncio.run(sender.watch_slot(_app(_WatchHub([])),
-                                        datetime(2026, 10, 20, 15, 45, tzinfo=CST)))
-    assert out["alerted"] == ["pca-donna"] and "never ran" in patched[1]["html_body"]
+                                        datetime(2026, 10, 20, 22, 45, tzinfo=CST)))
+    assert out["alerted"] == [r.key for r in config.REPORTS]
+    assert "never ran" in patched[1]["html_body"]
 
 
 def test_watch_is_quiet_when_every_due_report_went_out(patched):
-    rows = [{"slot_key": "2026-10-20 07", "report_key": r.key, "status": "sent", "error": None}
+    rows = [{"slot_key": "2026-10-20 08", "report_key": r.key, "status": "sent", "error": None}
             for r in config.REPORTS]
     out = asyncio.run(sender.watch_slot(_app(_WatchHub(rows)),
-                                        datetime(2026, 10, 20, 7, 45, tzinfo=CST)))
+                                        datetime(2026, 10, 20, 8, 45, tzinfo=CST)))
     assert "ok" in out and patched == []
 
 
@@ -741,7 +824,7 @@ def test_watch_raises_when_the_alert_itself_fails(patched, monkeypatch):
 
     monkeypatch.setattr(sender, "send_mail", down)
     with pytest.raises(sender.SlotRunError):
-        asyncio.run(sender.watch_slot(_app(_WatchHub([])), datetime(2026, 10, 20, 7, 45, tzinfo=CST)))
+        asyncio.run(sender.watch_slot(_app(_WatchHub([])), datetime(2026, 10, 20, 8, 45, tzinfo=CST)))
 
 
 def test_watch_job_is_registered_at_45():

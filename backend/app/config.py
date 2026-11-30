@@ -1,3 +1,6 @@
+from datetime import datetime
+
+from pydantic import field_validator
 from pydantic_settings import BaseSettings
 
 
@@ -80,12 +83,14 @@ class Settings(BaseSettings):
     MS_SEND_FROM: str = "ithome@unilinktransportation.com"
 
     # Customer load-status e-mails (PCA, services/customer_status_email).
-    # ENABLED is a kill switch (default on). LIVE switches from the TEST
-    # recipients (Jaime as the customer) to the real customer lists — leave it
-    # unset until the company-domain exemption for @packagingcorp.com is
-    # decided; the mail guard refuses those addresses today.
+    # ENABLED is a kill switch (default on). A slot goes to the REAL customer
+    # lists when it is at/after LIVE_FROM (naive CST, "YYYY-MM-DDTHH:MM"; Ops
+    # go-live 2026-12-01 08:00, request 2026-11-30) or when LIVE forces it.
+    # Set LIVE_FROM="" (+ DEPLOY) to fall back to TEST routing (Jaime).
+    # The @packagingcorp.com exemption is per-address, in config.CUSTOMER_ADDRESSES.
     CUSTOMER_STATUS_EMAIL_ENABLED: bool = True
     CUSTOMER_STATUS_EMAIL_LIVE: bool = False
+    CUSTOMER_STATUS_EMAIL_LIVE_FROM: str = "2026-12-01T08:00"
     # Who is alerted when a slot is not sent (failed / stuck / never ran).
     CUSTOMER_STATUS_EMAIL_ALERT_TO: str = (
         "dfrodriguez@unilinktransportation.com,t1ops@unilinktransportation.com"
@@ -130,6 +135,15 @@ class Settings(BaseSettings):
     ATTRITION_PIPEDRIVE_ALERT_TO: str = "dfrodriguez@unilinktransportation.com"
 
     model_config = {"env_file": ".env", "extra": "ignore"}
+
+    @field_validator("CUSTOMER_STATUS_EMAIL_LIVE_FROM")
+    @classmethod
+    def _live_from_parses(cls, value: str) -> str:
+        """A typo must fail the deploy, never silently keep a customer on TEST."""
+        value = (value or "").strip()
+        if value:
+            datetime.fromisoformat(value)
+        return value
 
 
 settings = Settings()
