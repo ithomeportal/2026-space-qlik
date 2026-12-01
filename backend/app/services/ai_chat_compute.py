@@ -35,6 +35,10 @@ RANK_KEYS = frozenset({"rank", "position", "rn", "row_number"})
 # A row that IS a total already (summing it again double-counts).
 TOTAL_FLAG_KEYS = frozenset({"is_total", "isTotal", "total_row", "is_totals"})
 TOTAL_LABELS = frozenset({"TOTAL", "TOTALS", "GRAND TOTAL", "TOTAL COMPANY", "ALL"})
+# Only these columns can carry a total label. Entity names (customer, carrier, vendor) never do:
+# a real customer named "TOTAL" or "ALL" must be summed (AP review 2026-12-01).
+TOTAL_LABEL_KEYS = frozenset({"label", "group", "team", "division", "category", "row", "segment",
+                              "scope", "level", "type"})
 _AVG_PLACES = Decimal("0.0001")
 METRIC_OPS = ("sum", "count", "avg", "min", "max")
 FILTER_OPS = ("eq", "ne", "starts_with", "contains", "gt", "gte", "lt", "lte")
@@ -269,8 +273,8 @@ def _label(row: dict) -> dict:
 def is_total_row(row: dict) -> bool:
     if any(row.get(k) for k in TOTAL_FLAG_KEYS):
         return True
-    return any(isinstance(v, str) and v.strip().upper() in TOTAL_LABELS
-               for v in row.values())
+    return any(isinstance(row.get(k), str) and row[k].strip().upper() in TOTAL_LABELS
+               for k in TOTAL_LABEL_KEYS)
 
 
 def _evaluate(metric: Metric, rows: list[dict]) -> dict[str, Any]:

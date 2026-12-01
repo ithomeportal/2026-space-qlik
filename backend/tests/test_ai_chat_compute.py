@@ -342,3 +342,11 @@ def test_a_read_all_user_sees_every_report_in_list_reports():
     text = _dump(rows, LIST_REPORTS_MAX_CHARS)
     assert "truncated" not in text, f"{len(text)} chars — raise LIST_REPORTS_MAX_CHARS or trim more"
     assert len(json.loads(text)) == len(rows)
+
+
+def test_a_real_customer_named_total_is_summed_not_dropped():
+    rows = [{"customer": "TOTAL", "profit": 7}, {"customer": "ALL", "profit": 3},
+            {"customer": "ACME", "profit": 1}, {"team": "TOTAL", "profit": 11},
+            {"customer": "B", "profit": 2}, {"customer": "C", "profit": 2}]
+    out = _calc(rows=rows, metrics_raw=[{"op": "sum", "column": "profit"}])
+    assert out["metrics"][0]["value"] == "15" and out["rows_excluded_as_totals"] == 1
