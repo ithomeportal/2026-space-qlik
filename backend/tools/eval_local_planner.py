@@ -11,8 +11,9 @@ section and filters. This harness measures exactly that, offline, with no databa
 - the FIRST data call (get_report_section / compute / daily_brief /
   ceo_cockpit_summary) is scored against tools/eval/planner_golden.json.
 
-Gate (docs/SPEC-AI-CHAT.md "local planner"): the local model may serve as planner only
-at >= 90 % of the golden set AND never worse than the current Sonnet run.
+Gate (docs/SPEC-AI-CHAT.md §11; owner 2026-12-01: analysts run on the local GPU only, no
+Sonnet): a candidate model may serve as planner only at >= 90 % of the golden set. Any
+OpenAI-compatible endpoint works (--base-url / --model), so several candidates compare 1:1.
 
   python -m tools.eval_local_planner --provider openai \
       --base-url "$LOCAL_LLM_BASE_URL/analyst" --model mistral-small-24b   # token: LOCAL_LLM_TOKEN
