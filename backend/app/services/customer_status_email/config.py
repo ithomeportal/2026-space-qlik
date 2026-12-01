@@ -43,9 +43,10 @@ TEST_BCC: tuple[str, ...] = (DIEGO,)
 
 # ✅ LIVE (request 2026-11-30, Ops confirmed): from 2026-12-01 08:00 CST the real
 # customer list is To; every UNILINK address of the test routing stays copied —
-# Jaime moves from To to CC, t1ops stays CC, dfrodriguez stays BCC.
+# Jaime moves from To to CC, t1ops stays CC. No BCC: dfrodriguez retired from
+# the live BCC on 2026-12-01 after the first live slot went out clean.
 LIVE_CC: tuple[str, ...] = (T1OPS, JAIME)
-LIVE_BCC: tuple[str, ...] = (DIEGO,)
+LIVE_BCC: tuple[str, ...] = ()
 
 # Every send hour, CST, every day (request 2026-11-30: 07:00 → 08:00, DONNA's
 # 15:00 → 16:00, so all four reports share one schedule).

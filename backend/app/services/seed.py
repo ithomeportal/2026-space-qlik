@@ -997,7 +997,7 @@ CUSTOM_REPORTS = [
             "claimed BEFORE sending so nothing goes twice; a FAILED slot is "
             "retried at :20. 'Missed' = no row 45 minutes after the hour (the "
             "job never ran). LIVE from 2026-12-01 08:00 CST: To the customer "
-            "list, CC t1ops + Jaime Anaya, BCC dfrodriguez; before that TEST "
+            "list, CC t1ops + Jaime Anaya, no BCC; before that TEST "
             "mode (To Jaime). Preview renders the e-mail "
             "from live data without sending. Spec: "
             "docs/SPEC-CUSTOMER-STATUS-EMAIL.md."

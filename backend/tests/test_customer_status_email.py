@@ -286,13 +286,13 @@ INTERNAL_CC = ("t1ops@unilinktransportation.com", "janaya@unilinktransportation.
 
 
 def test_live_routing_is_the_customer_with_every_internal_address_copied():
-    """Jaime moves from To to CC; t1ops stays CC; dfrodriguez stays BCC."""
+    """Jaime moves from To to CC; t1ops stays CC; no BCC (retired 2026-12-01)."""
     for report in config.REPORTS:
         r = sender.routing_for(report, live=True)
         assert r.to == report.to and r.mode == "live"
         assert all(a.endswith("@packagingcorp.com") for a in r.to)
         assert r.cc == INTERNAL_CC
-        assert r.bcc == ("dfrodriguez@unilinktransportation.com",)
+        assert r.bcc == ()
 
 
 def test_customer_addresses_are_exactly_the_configured_lists():
@@ -344,7 +344,7 @@ def test_go_live_day_02_is_test_and_08_is_the_first_customer_send(patched, monke
         report = next(r for r in config.REPORTS if m["subject"].startswith(r.subject))
         assert m["to"] == list(report.to)
         assert m["cc"] == list(INTERNAL_CC)
-        assert m["bcc"] == ["dfrodriguez@unilinktransportation.com"]
+        assert m["bcc"] == []
         assert m["extra_allowed_addresses"] == config.CUSTOMER_ADDRESSES
         assert "TEST" not in m["html_body"]
     assert hub.rows[("pca-donna", "2026-12-01 08")]["mode"] == "live"
