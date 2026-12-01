@@ -168,6 +168,8 @@ from .incidents import (  # noqa: F401
 )
 # Bruno PDF 2026-11-17 R3 — New Customer / Deactivated panel.
 from .activity import customer_activity  # noqa: F401
+# PDF "space -- Ops Portal Updates" 2026-11-30 R1 — By Order "Cust Credit" tab.
+from .customer_credit import customer_credit_board  # noqa: F401
 
 __all__ = [
     "CORP_COMPANIES",
@@ -218,6 +220,7 @@ __all__ = [
     "actuals_by_lane",
     "by_order",
     "hold_board",
+    "customer_credit_board",
     "combo",
     "cover",
     "cover_forecast",

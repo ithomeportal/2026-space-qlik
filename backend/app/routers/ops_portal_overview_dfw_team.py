@@ -543,6 +543,18 @@ def _make_team_router(tm: str) -> APIRouter:
             exclude_carriers=exclude_carriers, _user=_user,
         )
 
+    # PDF 2026-11-30 R1 — Cust Credit. `tm` pinned: narrowed to the TM's
+    # customers (fails closed), never the whole DFW division.
+    @r.get("/customer-credit")
+    async def customer_credit(
+        request: Request,
+        customer: list[str] | None = Query(None),
+        _user: dict = Depends(gate),
+    ):
+        return await dfw.customer_credit(
+            request=request, team=tm, customer=customer, _user=_user,
+        )
+
     @r.get("/margin-distribution")
     async def margin_distribution(
         request: Request,

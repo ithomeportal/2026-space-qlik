@@ -37,6 +37,12 @@ class Settings(BaseSettings):
     # Optional: used only to PREFILL a suggested FX on Bonus Calculator; the
     # HR board-pinned rate is authoritative. Percent-encode $ -> %24 in the URL.
     FINANCIAL_DATABASE_URL: str = ""
+    # McLeod cash-flow mirror `cashflow_prod` on the shared unilink-apps-postgres
+    # host (NOT Aiven). Read-only role spaceqlik_cashflow_ro, SELECT on
+    # customer_info ONLY. Source of the Ops Portal "Cust Credit" tab (By Order
+    # container, 2026-11-30). Optional: unset = that tab 503s, nothing else.
+    # Never derive it from another URL — it is a different server.
+    CASHFLOW_DATABASE_URL: str = ""
     RESEND_API_KEY: str = ""
     ALLOWED_ORIGINS: str = "http://localhost:3000"
     TIMEOFF_DATABASE_URL: str = ""

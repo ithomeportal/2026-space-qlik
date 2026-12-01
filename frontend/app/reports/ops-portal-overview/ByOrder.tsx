@@ -17,7 +17,9 @@ import {
   fmtUsd,
   useOppByOrder,
   useOppCover,
+  useOppCustomerCredit,
   useOppPendingToCover,
+  type OppCustomerCreditMeta,
   type OppFilters,
   type OppCoverMeta,
   type OppPendingMeta,
@@ -26,11 +28,13 @@ import {
   type OppOrderTotals,
 } from "@/lib/ops-portal-overview-api"
 import CoverTable from "./CoverTable"
+import CustCreditTable, { creditAsOfLabel } from "./CustCreditTable"
 import PendingTable from "./PendingTable"
 
 // Bruno (PDF 2026-07-15) R15/R16: the By Order panel has two views.
 // Bruno (PDF 2026-07-20) R1: + "Cover" — all status='A' loads.
-type ByOrderView = "production" | "pending" | "cover"
+// PDF "space -- Ops Portal Updates" (2026-11-30) R1: + "Cust Credit".
+type ByOrderView = "production" | "pending" | "cover" | "credit"
 
 interface Props {
   filters: OppFilters
@@ -153,6 +157,10 @@ export function ByOrder({ filters, onPickCustomer, onPickLane }: Props) {
   const { data, isLoading, error } = useOppByOrder(filters, { sort, limit: LIMIT })
   const pending = useOppPendingToCover(filters, view === "pending")
   const coverQ = useOppCover(filters, view === "cover")
+  const creditQ = useOppCustomerCredit(filters, view === "credit")
+  const creditRows = creditQ.data?.data ?? []
+  const creditMeta = creditQ.data?.meta as OppCustomerCreditMeta | undefined
+  const creditAsOf = creditAsOfLabel(creditMeta?.as_of)
   // Bruno (PDF 2026-07-23) R1: the "Cover" board shows only loads that already
   // have a carrier assigned — the "Not covered" rows live in Pending to Cover.
   const coverRows = useMemo(
@@ -263,6 +271,7 @@ export function ByOrder({ filters, onPickCustomer, onPickLane }: Props) {
             { k: "production" as const, label: "Progress" },
             { k: "cover" as const,      label: "Cover" },
             { k: "pending" as const,    label: "Pending to Cover" },
+            { k: "credit" as const,     label: "Cust Credit" },
           ]).map((opt) => (
             <button
               key={opt.k}
@@ -283,7 +292,9 @@ export function ByOrder({ filters, onPickCustomer, onPickLane }: Props) {
             ? isLoading
             : view === "cover"
               ? coverQ.isLoading
-              : pending.isLoading) && <Loader2 className="h-3 w-3 animate-spin" />}
+              : view === "credit"
+                ? creditQ.isLoading
+                : pending.isLoading) && <Loader2 className="h-3 w-3 animate-spin" />}
           {view === "production" ? (
             <>
               {total > returned ? (
@@ -305,13 +316,26 @@ export function ByOrder({ filters, onPickCustomer, onPickLane }: Props) {
                 ` · showing ${coverRows.length.toLocaleString()} of ${coverUniverse.toLocaleString()}`}
               {coverLiveNote}
             </span>
+          ) : view === "credit" ? (
+            <span>
+              Active customers · not date-filtered
+              {creditAsOf && ` · ${creditAsOf}`}
+            </span>
           ) : (
             <span>Status A · no carrier assigned{pendingLiveNote}</span>
           )}
         </div>
       </div>
 
-      {view === "cover" ? (
+      {view === "credit" ? (
+        creditQ.error ? (
+          <div className="px-3 py-4 text-sm text-[#DC2626]">Failed to load customer credit</div>
+        ) : (
+          <div className="[contain:paint] max-h-[480px] overflow-auto">
+            <CustCreditTable rows={creditRows} meta={creditMeta} isLoading={creditQ.isLoading} />
+          </div>
+        )
+      ) : view === "cover" ? (
         coverQ.error ? (
           <div className="px-3 py-4 text-sm text-[#DC2626]">Failed to load open loads</div>
         ) : (
@@ -348,7 +372,9 @@ export function ByOrder({ filters, onPickCustomer, onPickLane }: Props) {
               </span>
               {/* R16: expand shows every row on one page (no pager). */}
               <span className="text-[10px] uppercase tracking-wider text-[#6B7280]">
-                {view === "pending"
+                {view === "credit"
+                  ? `${creditRows.length.toLocaleString()} customers · active${creditAsOf ? ` · ${creditAsOf}` : ""}`
+                  : view === "pending"
                   ? `${(pending.data?.data ?? []).length.toLocaleString()} pending · Status A · no carrier${pendingLiveNote}`
                   : view === "cover"
                     ? `${coverRows.length.toLocaleString()} covered · Status A · carrier assigned${coverLiveNote}`
@@ -366,7 +392,13 @@ export function ByOrder({ filters, onPickCustomer, onPickLane }: Props) {
               </div>
             </div>
             <div className="overflow-auto">
-              {view === "pending" ? (
+              {view === "credit" ? (
+                creditQ.error ? (
+                  <div className="px-3 py-4 text-sm text-[#DC2626]">Failed to load customer credit</div>
+                ) : (
+                  <CustCreditTable rows={creditRows} meta={creditMeta} isLoading={creditQ.isLoading} />
+                )
+              ) : view === "pending" ? (
                 <PendingTable rows={pending.data?.data ?? []} />
               ) : view === "cover" ? (
                 // Bruno (PDF 2026-07-23) fix: expanding Cover now shows the

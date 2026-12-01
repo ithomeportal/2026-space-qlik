@@ -763,6 +763,18 @@ async def customer_activity(
         exclude_carriers=exclude_carriers, _user=_user,
     )
 
+# ---- /customer-credit (PDF "space -- Ops Portal Updates" 2026-11-30 R1) -----
+@r.get("/customer-credit")
+async def customer_credit(
+    request: Request,
+    team: Optional[str] = Query(None),
+    customer: Optional[List[str]] = Query(None),
+    _user: dict = Depends(gate),
+):
+    return await opo.customer_credit_board(
+        request=request, team=_sub_team(team), customer=customer, _user=_user,
+    )
+
 # ---- /margin-distribution ---------------------------------------------
 @r.get("/margin-distribution")
 async def margin_distribution(

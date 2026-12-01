@@ -576,6 +576,18 @@ def _make_team_router(team: str, slug: str, role: str) -> APIRouter:
             exclude_carriers=exclude_carriers, _user=_user,
         )
 
+    # ---- /customer-credit (PDF 2026-11-30 R1) -------------------------------
+    # No `team` param: the closure's team is the only one that reaches SQL.
+    @r.get("/customer-credit")
+    async def customer_credit(
+        request: Request,
+        customer: Optional[List[str]] = Query(None),
+        _user: dict = Depends(gate),
+    ):
+        return await opo.customer_credit_board(
+            request=request, team=team, customer=customer, _user=_user,
+        )
+
     # ---- /margin-distribution ---------------------------------------------
     @r.get("/margin-distribution")
     async def margin_distribution(

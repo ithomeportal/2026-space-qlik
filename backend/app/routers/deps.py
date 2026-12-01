@@ -58,6 +58,18 @@ def get_itroute_pool(request: Request) -> asyncpg.Pool:
     return pool
 
 
+def get_cashflow_pool(request: Request) -> asyncpg.Pool:
+    """Pool for cashflow_prod (McLeod cash-flow mirror on unilink-apps-postgres).
+    SELECT on customer_info only. Powers the Ops Portal "Cust Credit" tab."""
+    pool = getattr(request.app.state, "cashflow_pool", None)
+    if pool is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Customer credit data source not configured",
+        )
+    return pool
+
+
 def get_ap_pool(request: Request) -> asyncpg.Pool:
     """Pool for unilink_portal_ap — the AP_module app's own DB
     (carriers + fmcsa_sms_data). Powers the Carrier SMS Score report."""

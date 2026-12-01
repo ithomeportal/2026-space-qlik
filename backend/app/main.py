@@ -1745,6 +1745,27 @@ async def lifespan(app: FastAPI):
     else:
         app.state.financial_pool = None
 
+    # cashflow_prod (McLeod cash-flow mirror, unilink-apps-postgres — a
+    # DIFFERENT server from Aiven). Read-only, SELECT on customer_info only.
+    # Powers the Ops Portal "Cust Credit" tab; unset or down = that tab 503s.
+    if settings.CASHFLOW_DATABASE_URL:
+        try:
+            app.state.cashflow_pool = await asyncpg.create_pool(
+                settings.CASHFLOW_DATABASE_URL,
+                min_size=1,
+                max_size=2,
+                command_timeout=20,
+                init=_set_cst_session,
+            )
+            logger.info("Cashflow pool connected — Ops Portal Cust Credit tab")
+        except Exception as e:
+            logger.warning(
+                f"Cashflow DB connect failed: {type(e).__name__}. Cust Credit tab will 503."
+            )
+            app.state.cashflow_pool = None
+    else:
+        app.state.cashflow_pool = None
+
     # Pool for recruit_unilink (the Jobs portal's own DB). Read-only, SELECT on
     # "Position" and "FreshServiceTicket" only. Powers the open-roles and
     # offboarding halves of Exec Meeting – Recruitment; the people half comes
@@ -2273,6 +2294,8 @@ async def lifespan(app: FastAPI):
         await app.state.recruit_pool.close()
     if getattr(app.state, "timeoff_pool", None):
         await app.state.timeoff_pool.close()
+    if getattr(app.state, "cashflow_pool", None):
+        await app.state.cashflow_pool.close()
 
 
 limiter = Limiter(key_func=get_remote_address)

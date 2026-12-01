@@ -107,6 +107,7 @@ _ENDPOINT_MODULES = (
     "meta", "chart", "variance", "performance",
     "projection", "actuals", "orders", "hold", "incidents", "fuel",
     "activity",  # 2026-11-17 R3 New Customer / Deactivated
+    "customer_credit",  # 2026-11-30 R1 Cust Credit (cashflow pool)
 )
 
 
@@ -116,6 +117,7 @@ def _patch_pools(pool):
 
     originals = []
     pricing_originals = []
+    cashflow_originals = []
     for name in _ENDPOINT_MODULES:
         m = importlib.import_module(f"app.routers.ops_portal_overview.{name}")
         if hasattr(m, "get_datalake_gold_pool"):
@@ -126,6 +128,10 @@ def _patch_pools(pool):
         if hasattr(m, "get_pricing_pool"):
             pricing_originals.append((m, m.get_pricing_pool))
             m.get_pricing_pool = lambda request, _p=pool: _p
+        # /customer-credit reads the CASHFLOW pool (cashflow_prod).
+        if hasattr(m, "get_cashflow_pool"):
+            cashflow_originals.append((m, m.get_cashflow_pool))
+            m.get_cashflow_pool = lambda request, _p=pool: _p
     for m in (dfw,):
         originals.append((m, m.get_datalake_gold_pool))
         m.get_datalake_gold_pool = lambda request, _p=pool: _p
@@ -147,6 +153,8 @@ def _patch_pools(pool):
             mod.get_pool = fn
         for mod, fn in pricing_originals:
             mod.get_pricing_pool = fn
+        for mod, fn in cashflow_originals:
+            mod.get_cashflow_pool = fn
 
     return undo
 

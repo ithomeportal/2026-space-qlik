@@ -1105,6 +1105,42 @@ export function useOppCover(f: OppFilters, enabled: boolean) {
   })
 }
 
+// PDF "space -- Ops Portal Updates" (2026-11-30) R1: the By Order "Cust Credit"
+// tab — McLeod customer master (cashflow_prod.customer_info), active customers
+// of the portal's teams. A snapshot: no date window, only team + customers.
+export interface OppCustomerCreditRow {
+  customer_id: string
+  customer_name: string
+  team_id: string
+  company_id: string
+  available_credit: number
+  balance: number
+}
+
+export interface OppCustomerCreditMeta {
+  total: number
+  truncated: boolean
+  totals: { available_credit: number; balance: number }
+  teams: string[]
+  sub_team: string | null
+  as_of: string | null
+}
+
+function creditQs(f: OppFilters): string {
+  return qs({ team: f.team, customers: f.customers } as OppFilters)
+}
+
+export function useOppCustomerCredit(f: OppFilters, enabled: boolean) {
+  const prefix = useApiPrefix()
+  return useQuery({
+    // §queryKey-covers-qs: exactly the two fields creditQs sends.
+    queryKey: [prefix, "opp-customer-credit", f.team, customerKey(f)],
+    queryFn: () => apiFetch<OppCustomerCreditRow[]>(`${prefix}/customer-credit${creditQs(f)}`),
+    enabled,
+    ...RETRY,
+  })
+}
+
 // "Data as of …" for the page header. Refetched on an interval because the
 // whole point is noticing when a feed stops moving; backend caches 60s so the
 // poll is nearly free.

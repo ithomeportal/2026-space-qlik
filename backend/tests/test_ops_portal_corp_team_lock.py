@@ -87,7 +87,7 @@ class _StubPool:
         self.calls.append((sql, params))
 
 
-_POOL_GETTERS = ("get_datalake_gold_pool", "get_pool", "get_pricing_pool")
+_POOL_GETTERS = ("get_datalake_gold_pool", "get_pool", "get_pricing_pool", "get_cashflow_pool")
 
 
 def _patch_pools(monkeypatch, pool) -> None:

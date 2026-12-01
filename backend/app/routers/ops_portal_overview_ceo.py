@@ -831,3 +831,16 @@ async def customer_activity(
         lanes=lanes, exclude_lanes=exclude_lanes, carriers=carriers,
         exclude_carriers=exclude_carriers, _user=_user,
     )
+
+# PDF "space -- Ops Portal Updates" 2026-11-30 R1 — By Order "Cust Credit" tab.
+@r.get("/{division}/customer-credit")
+async def customer_credit(
+    request: Request,
+    team: Optional[str] = Query(None),
+    customer: Optional[List[str]] = Query(None),
+    _user: dict = Depends(gate),
+):
+    scope = scope_of(request)
+    return await opo.customer_credit_board(
+        request=request, team=_sub_team(scope, team), customer=customer, _user=_user,
+    )
