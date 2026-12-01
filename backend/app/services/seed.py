@@ -1078,6 +1078,28 @@ CUSTOM_REPORTS = [
             "DFW TM1", "DFW - Assistan Ops Manger",
         ],
     },
+    {
+        "key": "sales-bot-performance",  # -> /reports/sales-bot-performance
+        "title": "Sales-Bot Performance",
+        "description": "AI sales agent outreach — companies contacted, emails sent, Pipedrive progress by industry and by sales exec, and replies waiting on a rep",
+        "note": (
+            "Request 2026-12-01 (BOT Dashboard.pdf). Source: the agent's own sales_agent DB "
+            "(/BOT/seamless-pipedrive; same numbers as the Sales Console) via read-only role "
+            "spaceqlik_salesagent_ro · Central days · Today / This week / This month / All time / "
+            "custom · stage = where the deal stands NOW (deal_snapshots) · read-only. "
+            "Spec: docs/SPEC-SALES-BOT-PERFORMANCE.md."
+        ),
+        "category": "Sales",
+        "tags": [
+            "sales bot", "ai sales agent", "outreach", "pipedrive", "prospecting",
+            "emails sent", "reply rate", "decision maker", "seamless", "autobot",
+        ],
+        "owner_name": "Diego",
+        # Seed roles apply only on FIRST creation (xmax=0) — §15. "All sales
+        # representatives and the full sales department, plus CEO and admins"
+        # (request 2026-12-01). admin + CEO read every report anyway (§132).
+        "roles": ["CEO", "admin", "Sales"],
+    },
 ]
 
 # (Qlik desktop/mobile report seed lists removed 2026-05-28 — Qlik fully

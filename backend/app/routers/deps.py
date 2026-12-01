@@ -70,6 +70,18 @@ def get_cashflow_pool(request: Request) -> asyncpg.Pool:
     return pool
 
 
+def get_sales_agent_pool(request: Request) -> asyncpg.Pool:
+    """Pool for sales_agent (the AI sales agent's DB). Column-level SELECT only.
+    Powers the Sales-Bot Performance report."""
+    pool = getattr(request.app.state, "sales_agent_pool", None)
+    if pool is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Sales agent data source not configured",
+        )
+    return pool
+
+
 def get_ap_pool(request: Request) -> asyncpg.Pool:
     """Pool for unilink_portal_ap — the AP_module app's own DB
     (carriers + fmcsa_sms_data). Powers the Carrier SMS Score report."""

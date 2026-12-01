@@ -43,6 +43,11 @@ class Settings(BaseSettings):
     # container, 2026-11-30). Optional: unset = that tab 503s, nothing else.
     # Never derive it from another URL — it is a different server.
     CASHFLOW_DATABASE_URL: str = ""
+    # The AI sales agent's own DB `sales_agent` (Aiven, /BOT/seamless-pipedrive).
+    # Read-only role spaceqlik_salesagent_ro, column-level SELECT (no message
+    # bodies, no suppression list). Sales-Bot Performance report only; unset =
+    # that report 503s, nothing else. Never derived from another URL.
+    SALES_AGENT_DATABASE_URL: str = ""
     RESEND_API_KEY: str = ""
     ALLOWED_ORIGINS: str = "http://localhost:3000"
     TIMEOFF_DATABASE_URL: str = ""

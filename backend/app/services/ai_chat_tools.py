@@ -93,6 +93,9 @@ SECTION_ALLOWLIST = frozenset({
     "door-feed-health",
     # CEO Executive (2026-12-01): one brand's plants rolled up (PCA) — totals by SQL.
     "customer-groups",
+    # Sales-Bot Performance (2026-12-01): agent outreach aggregates + company list
+    # (company names/domains, no person). /action-needed (prospect addresses) is DENIED.
+    "companies",
 })
 # Mail renderers, CSV exports, the admin EXPLAIN ANALYZE audit (runs the heaviest
 # queries), per-person door scans, esavings `lane-rates` (a cache miss calls the paid
@@ -105,6 +108,8 @@ DENIED_SECTIONS = frozenset({
     "lane-rates", "detail", "top-users", "pending", "closed",
     # customer-status-email: the rendered customer mail, and its config (addresses).
     "{key}/preview", "reports",
+    # Sales-Bot Performance: replies waiting on a rep — prospect e-mail addresses.
+    "action-needed",
 })
 # `fresh` bypasses the cockpit cache and fans out to every tile endpoint.
 DENIED_PARAMS = frozenset({"fresh"})

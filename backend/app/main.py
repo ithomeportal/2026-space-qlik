@@ -77,6 +77,7 @@ from app.routers import (
     reports_index,
     rfp_performance,
     sales_attrition_to_ops,
+    sales_bot_performance,
     scoped_access_doors,
     search,
     track_award_loads,
@@ -1767,6 +1768,27 @@ async def lifespan(app: FastAPI):
     else:
         app.state.cashflow_pool = None
 
+    # sales_agent (the AI sales agent's own DB, Aiven). Read-only role
+    # spaceqlik_salesagent_ro. Powers Sales-Bot Performance; unset or down =
+    # that report 503s.
+    if settings.SALES_AGENT_DATABASE_URL:
+        try:
+            app.state.sales_agent_pool = await asyncpg.create_pool(
+                settings.SALES_AGENT_DATABASE_URL,
+                min_size=1,
+                max_size=3,
+                command_timeout=30,
+                init=_set_cst_session,
+            )
+            logger.info("Sales agent pool connected — Sales-Bot Performance")
+        except Exception as e:
+            logger.warning(
+                f"Sales agent DB connect failed: {type(e).__name__}. Sales-Bot Performance will 503."
+            )
+            app.state.sales_agent_pool = None
+    else:
+        app.state.sales_agent_pool = None
+
     # Pool for recruit_unilink (the Jobs portal's own DB). Read-only, SELECT on
     # "Position" and "FreshServiceTicket" only. Powers the open-roles and
     # offboarding halves of Exec Meeting – Recruitment; the people half comes
@@ -2297,6 +2319,8 @@ async def lifespan(app: FastAPI):
         await app.state.timeoff_pool.close()
     if getattr(app.state, "cashflow_pool", None):
         await app.state.cashflow_pool.close()
+    if getattr(app.state, "sales_agent_pool", None):
+        await app.state.sales_agent_pool.close()
 
 
 limiter = Limiter(key_func=get_remote_address)
@@ -2433,6 +2457,7 @@ app.include_router(augie_funnel_missing.router, prefix="/api")
 app.include_router(customer_status_email.router, prefix="/api")
 app.include_router(collections_settlement_forecast.router, prefix="/api")
 app.include_router(customer_lifespan.router, prefix="/api")
+app.include_router(sales_bot_performance.router, prefix="/api")
 app.include_router(attrition_pipedrive.router, prefix="/api")
 app.include_router(it_tickets.router, prefix="/api")
 app.include_router(admin_cashflow.router, prefix="/api")
