@@ -19,13 +19,17 @@ Honesty rules, all enforced here, never left to the prompt:
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
 MAX_METRICS = 6
 MAX_FILTERS = 4
-MAX_GROUPS_RETURNED = 25  # keeps the result inside the 6000-char tool cap
+MAX_GROUPS_RETURNED = 25
+# The tool result (report, params, freshness + this) is cut at 6000 chars; the computation
+# keeps itself under this budget by dropping trailing groups and SAYING so (augie review).
+COMPUTE_RESULT_BUDGET = 4200
 MAX_PATH_DEPTH = 4
 # Row counts that are almost always a LIMIT / page size, not a natural population.
 CAP_SIZES = frozenset({3, 5, 10, 15, 20, 25, 30, 40, 50, 75, 100, 150, 200, 250, 300, 500, 1000,
@@ -359,7 +363,14 @@ def compute(result: Any, *, rows_path: Any, metrics_raw: Any, where_raw: Any,
     out["group_by"] = group_by
     out["group_count"] = len(groups)
     out["overall"] = [_evaluate(m, matched) for m in metrics]
-    if len(groups) > MAX_GROUPS_RETURNED:
-        out["groups_note"] = f"showing {MAX_GROUPS_RETURNED} of {len(groups)} groups (largest first)"
-    out["groups"] = groups[:MAX_GROUPS_RETURNED]
-    return out
+    shown = groups[:MAX_GROUPS_RETURNED]
+    while True:
+        sized = {**out, "groups_shown": len(shown), "groups": shown}
+        if len(shown) < len(groups):
+            sized = {**out, "groups_shown": len(shown),
+                     "groups_note": f"showing {len(shown)} of {len(groups)} groups (largest first); "
+                                    "the overall figures cover every group",
+                     "groups": shown}
+        if len(shown) <= 1 or len(json.dumps(sized, default=str)) <= COMPUTE_RESULT_BUDGET:
+            return sized
+        shown = shown[:-1]

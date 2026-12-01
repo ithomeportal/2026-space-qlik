@@ -350,3 +350,17 @@ def test_a_real_customer_named_total_is_summed_not_dropped():
             {"customer": "B", "profit": 2}, {"customer": "C", "profit": 2}]
     out = _calc(rows=rows, metrics_raw=[{"op": "sum", "column": "profit"}])
     assert out["metrics"][0]["value"] == "15" and out["rows_excluded_as_totals"] == 1
+
+
+def test_many_wide_groups_fit_the_budget_and_say_how_many_are_shown():
+    """augie review 2026-12-01: 24 groups x many metrics were cut mid-list with no flag."""
+    from app.services.ai_chat_compute import COMPUTE_RESULT_BUDGET
+
+    rows = [{"customer": f"CUSTOMER NUMBER {i:03d} WITH A LONG NAME", "v": i, "w": i * 2}
+            for i in range(24) for _ in range(3)]
+    metrics = [{"op": op, "column": c} for op in ("sum", "min", "max") for c in ("v", "w")]
+    out = _calc(rows=rows, metrics_raw=metrics, group_by_raw="customer")
+    assert len(json.dumps(out)) <= COMPUTE_RESULT_BUDGET
+    assert out["group_count"] == 24 and out["groups_shown"] == len(out["groups"]) < 24
+    assert "of 24 groups" in out["groups_note"]
+    assert len(out["overall"]) == 6
