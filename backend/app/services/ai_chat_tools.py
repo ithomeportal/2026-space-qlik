@@ -1,7 +1,8 @@
 """AI chat tools — read-only, executed IN-PROCESS as the asking user.
 
 Design (docs/SPEC-AI-CHAT.md, contract SPEC-CONTRACTS.md §3): the model never
-touches SQL. It may only call five tools, and every report read is an
+touches SQL. It may only call six tools (the sixth, `compute`, does arithmetic in
+code over a section's full rows — services/ai_chat_compute.py), and every report read is an
 in-process GET to the report's OWN endpoint (httpx ASGITransport, the CEO
 Cockpit technique §31) carrying the asking user's identity exactly as the
 Vercel proxy would. So each report's `require_report_access` decides, numbers
@@ -41,6 +42,7 @@ from fastapi.routing import APIRoute
 from app.clock import CST, cst_today
 from app.config import settings
 from app.routers.deps import can_read_all_reports
+from app.services import ai_chat_compute
 from app.services import ai_chat_daily_brief as daily_brief
 from app.services.seed import CUSTOM_REPORTS
 
@@ -89,6 +91,8 @@ SECTION_ALLOWLIST = frozenset({
     # Access Doors (2026-11-18): per-READER punch counts vs their normal — reader
     # names and counts only, no person; says whether the door data is complete.
     "door-feed-health",
+    # CEO Executive (2026-12-01): one brand's plants rolled up (PCA) — totals by SQL.
+    "customer-groups",
 })
 # Mail renderers, CSV exports, the admin EXPLAIN ANALYZE audit (runs the heaviest
 # queries), per-person door scans, esavings `lane-rates` (a cache miss calls the paid
@@ -116,6 +120,10 @@ _ACCESS_DOORS_SUFFIX = "access-doors"
 # Substrings of a report key OR its router prefix that are never offered.
 DENIED_KEY_STEMS = ("payroll", "bonus", "division-payment", "admin-cashflow", "kam-performance")
 TOOL_RESULT_MAX_CHARS = 6000
+# list_reports has its OWN cap (2026-12-01): under the generic 6000 a read-all user
+# (CEO / admin) saw 34 of 68 reports — the rest were invisible to the assistant, which
+# then answered "the reports don't show it". Descriptions are trimmed to MAX_ABOUT_CHARS.
+LIST_REPORTS_MAX_CHARS = 20000
 MAX_ABOUT_CHARS = 160
 MAX_PARAM_CHARS = 100
 MAX_LIST_ITEMS = 20
@@ -237,6 +245,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         ),
         "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
+    ai_chat_compute.COMPUTE_TOOL_DEFINITION,
 ]
 TOOL_NAMES = tuple(t["name"] for t in TOOL_DEFINITIONS)
 
@@ -573,8 +582,10 @@ class ToolSession:
             args = tool_input if isinstance(tool_input, dict) else {}
             if name == "list_report_sections":
                 return await self._sections(args.get("report_key"))
+            if name == "compute":
+                return await self._compute(args)
             return await self._section(args.get("report_key"), args.get("section"), args.get("params"))
-        except ToolInputError as exc:
+        except (ToolInputError, ai_chat_compute.ComputeInputError) as exc:
             return ToolOutcome(str(exc), is_error=True)
         except Exception as exc:  # noqa: BLE001 - one broken report must not 500 the answer
             logger.warning("ai-chat tool %s failed: %s", name, type(exc).__name__)
@@ -613,11 +624,11 @@ class ToolSession:
     async def _list_reports(self) -> ToolOutcome:
         accessible = await self._accessible_reports()
         rows = [
-            {"key": k, "title": v["title"], "description": v["description"]}
+            {"key": k, "title": v["title"], "description": _first_line(v["description"])}
             for k, v in sorted(accessible.items())
             if k in CATALOG_KEYS and not _is_denied(k, REPORT_ROUTE_PREFIX.get(k, k))
         ]
-        return ToolOutcome(_dump(rows))
+        return ToolOutcome(_dump(rows, LIST_REPORTS_MAX_CHARS))
 
     async def _get(self, path: str, params: dict | None = None) -> httpx.Response:
         # httpx does not enforce timeouts on ASGITransport — bound it ourselves.
@@ -672,7 +683,10 @@ class ToolSession:
             return ToolOutcome(f"no access to {report_key}")
         return ToolOutcome(_dump({"report": report_key, "sections": rows}))
 
-    async def _section(self, report_key: Any, section: Any, params: Any) -> ToolOutcome:
+    async def _read_section(self, report_key: Any, section: Any,
+                            params: Any) -> tuple[str, dict[str, Any], Any] | ToolOutcome:
+        """Validate, gate and GET one section as the user: (prefix, clean params, body)
+        or the ToolOutcome that explains why not. Shared by get_report_section and compute."""
         prefix, path, clean = validate_section_call(
             report_key, section, params,
             catalog_keys=CATALOG_KEYS, get_paths=get_route_table(self.app),
@@ -690,15 +704,48 @@ class ToolSession:
             return ToolOutcome(f"{report_key}/{section} unavailable (HTTP {resp.status_code})",
                                is_error=True)
         body = resp.json()
-        result = {k: v for k, v in body.items() if k != "success"} if isinstance(body, dict) else body
         self._mark_used(report_key, accessible[report_key]["title"])
+        return prefix, clean, body
+
+    async def _fresh_or_close(self, report_key: str, prefix: str, section: str, body: Any) -> Any:
         fresh = await self._freshness(report_key, prefix, section, body)
         if fresh is None:
             fresh = {"as_of": (cst_today() - timedelta(days=1)).isoformat(),
                      "basis": "no load stamp; reports refresh by each close of day"}
+        return fresh
+
+    async def _section(self, report_key: Any, section: Any, params: Any) -> ToolOutcome:
+        read = await self._read_section(report_key, section, params)
+        if isinstance(read, ToolOutcome):
+            return read
+        prefix, clean, body = read
+        result = {k: v for k, v in body.items() if k != "success"} if isinstance(body, dict) else body
+        fresh = await self._fresh_or_close(report_key, prefix, section, body)
         return ToolOutcome(_dump({
             "report": report_key, "section": section, "params": clean,
             "result": result, "freshness": fresh,
+        }))
+
+    async def _compute(self, args: dict) -> ToolOutcome:
+        """Exact arithmetic over the section's FULL body (never the 6000-char preview)."""
+        # Malformed metrics / filters are refused before any report is read.
+        ai_chat_compute.parse_metrics(args.get("metrics"))
+        ai_chat_compute.parse_filters(args.get("where"))
+        report_key, section = args.get("report_key"), args.get("section")
+        read = await self._read_section(report_key, section, args.get("params"))
+        if isinstance(read, ToolOutcome):
+            return read
+        prefix, clean, body = read
+        result = {k: v for k, v in body.items() if k != "success"} if isinstance(body, dict) else body
+        calc = ai_chat_compute.compute(
+            result, rows_path=args.get("rows"), metrics_raw=args.get("metrics"),
+            where_raw=args.get("where"), group_by_raw=args.get("group_by"),
+            limit_param=clean.get("limit"),
+        )
+        fresh = await self._fresh_or_close(report_key, prefix, section, body)
+        return ToolOutcome(_dump({
+            "report": report_key, "section": section, "params": clean,
+            "computation": calc, "freshness": fresh,
         }))
 
     async def _freshness(self, key: str, prefix: str, section: str, body: Any) -> Any:

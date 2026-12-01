@@ -41,6 +41,7 @@ from app.routers import (
     carriers_savings,
     ceo_cockpit,
     ceo_executive,
+    ceo_executive_groups,
     collections_settlement_forecast,
     customer_lifespan,
     customer_status_email,
@@ -2356,6 +2357,7 @@ app.include_router(xray_dfw.router, prefix="/api")
 for _team_router in xray_dfw_team.team_routers:
     app.include_router(_team_router, prefix="/api")
 app.include_router(ceo_executive.router, prefix="/api")
+app.include_router(ceo_executive_groups.router, prefix="/api")
 app.include_router(ceo_cockpit.router, prefix="/api")
 app.include_router(hr_access_doors.router, prefix="/api")
 # Scope-locked Access Log Doors clones — all five share one factory
