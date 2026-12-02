@@ -14,6 +14,11 @@ only loads and caches. Definitions (request 2026-10-29, "2016-2026 Analysis.xlsx
 
 Everything is keyed on the McLeod customer ID (409 in the workbook), never on the
 name (421 — customers were renamed).
+
+* **Loads** = orders with revenue ≠ 0 — the Sales – Attrition to OPs / Qlik count
+  (Iris 2026-12-02: GM C/O CTSI had 1,418 $0 orders YTD). A $0 order still counts as
+  ACTIVITY (first / last load, status, months shipping), as Attrition's "last load" does,
+  and its margin still counts.
 """
 from __future__ import annotations
 
@@ -44,15 +49,14 @@ CUSTOMER_MONTHS_SQL = f"""
 SELECT customer_id,
        date_trunc('month', ship_date)::date                   AS month,
        division,
-       COUNT(*)::int                                          AS loads,
+       COUNT(*) FILTER (WHERE revenue <> 0)::int              AS loads,
        SUM(revenue)::float8                                   AS revenue,
        SUM(margin)::float8                                    AS margin,
        MIN(ship_date)                                         AS first_ship,
        MAX(ship_date)                                         AS last_ship,
        (ARRAY_AGG(customer_name ORDER BY ship_date DESC))[1]  AS name
-  FROM customer_lifespan_orders
- WHERE NOT voided_in_datalake
-   AND ship_date <= {CST_NOW_DATE_SQL}
+  FROM customer_lifespan_effective
+ WHERE ship_date <= {CST_NOW_DATE_SQL}
  GROUP BY customer_id, date_trunc('month', ship_date), division
 """
 
@@ -62,15 +66,14 @@ CUSTOMER_MONTHS_RANGE_SQL = f"""
 SELECT customer_id,
        date_trunc('month', ship_date)::date                   AS month,
        division,
-       COUNT(*)::int                                          AS loads,
+       COUNT(*) FILTER (WHERE revenue <> 0)::int              AS loads,
        SUM(revenue)::float8                                   AS revenue,
        SUM(margin)::float8                                    AS margin,
        MIN(ship_date)                                         AS first_ship,
        MAX(ship_date)                                         AS last_ship,
        (ARRAY_AGG(customer_name ORDER BY ship_date DESC))[1]  AS name
-  FROM customer_lifespan_orders
- WHERE NOT voided_in_datalake
-   AND ship_date >= $1::date AND ship_date <= $2::date
+  FROM customer_lifespan_effective
+ WHERE ship_date >= $1::date AND ship_date <= $2::date
    AND ship_date <= {CST_NOW_DATE_SQL}
  GROUP BY customer_id, date_trunc('month', ship_date), division
 """

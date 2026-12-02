@@ -254,11 +254,11 @@ async def _refresh_customer_lifespan_teams():
 
 
 async def _scheduled_customer_lifespan_sync():
-    """Background job: re-read every TMS order since 2026-07-01 from v4 (03:30 CST).
-
-    Replaces the v4 rows of ``customer_lifespan_orders`` and re-checks the
-    workbook's last two months against the datalake (Customer Lifespan #69), then
-    refreshes each customer's latest team.
+    """Background job, HOURLY at :35 CST: mirror every shipped TMS + TMS3 order since
+    2020-12 from v4 into ``customer_lifespan_v4_orders`` (only changed rows written)
+    and check the workbook against it (Customer Lifespan #69), then refresh each
+    customer's latest team. Hourly since 2026-12-02 so the report agrees with Sales –
+    Attrition to OPs, which reads v4 live.
     ⚠ Logs AND re-raises: a swallowed exception reads as a healthy run
     (cron-job-debug §5); the run is also recorded in customer_lifespan_sync_log.
     The two steps are isolated (§4): a failed order sync must not stop the teams.
@@ -288,11 +288,11 @@ async def _scheduled_customer_lifespan_sync():
 
 
 async def _startup_customer_lifespan_catchup():
-    """Fire-and-forget: a deploy with no successful sync in 20 h syncs now.
+    """Fire-and-forget: a deploy with no successful sync in 2 h syncs now.
 
-    The first deploy has no v4 rows at all; without this the report would wait
-    for 03:30. An empty team map is filled on its own, for the same reason.
-    Failures are logged inside and stop here (the 03:30 run retries).
+    The first deploy of the v4 mirror has no rows at all; until a sync succeeds the
+    report serves the legacy rows. An empty team map is filled on its own, for the
+    same reason. Failures are logged inside and stop here (the hourly run retries).
     """
     from datetime import timedelta
 
@@ -303,14 +303,14 @@ async def _startup_customer_lifespan_catchup():
     try:
         if hub is not None and not await hub.fetchval(COUNT_TEAMS_SQL):
             await _refresh_customer_lifespan_teams()
-    except Exception as e:  # noqa: BLE001 — stops here; the 03:30 run retries
+    except Exception as e:  # noqa: BLE001 — stops here; the hourly run retries
         logger.error(f"Customer Lifespan team catch-up failed: {type(e).__name__}: {e}")
     try:
         last = await last_ok_sync(hub) if hub is not None else None
-        if last is not None and cst_now() - last < timedelta(hours=20):
+        if last is not None and cst_now() - last < timedelta(hours=2):
             return
         await _scheduled_customer_lifespan_sync()
-    except Exception:  # noqa: BLE001 — logged inside; the 03:30 run retries
+    except Exception:  # noqa: BLE001 — logged inside; the hourly run retries
         pass
 
 
@@ -1555,13 +1555,18 @@ async def lifespan(app: FastAPI):
                 logger.error(f"attrition_pipedrive_log DDL failed: {type(e).__name__}: {e}")
 
             # Customer Lifespan (#69, request 2026-10-29) — the portal-owned
-            # order history (workbook 2016-2026 + nightly v4) and its sync log.
+            # order history (workbook 2016-2020 + hourly v4 mirror), the view the
+            # report reads, and the sync log.
             # Own try: a failure here must not drop the hub pool.
             try:
                 from app.services.customer_lifespan_store import DDL as CL_DDL
 
-                for stmt in CL_DDL:
-                    await app.state.pool.execute(stmt)
+                # lock_timeout: CREATE OR REPLACE VIEW takes an exclusive lock on the view —
+                # never queue the still-running instance's reads behind a deploy (review).
+                async with app.state.pool.acquire() as conn, conn.transaction():
+                    await conn.execute("SET LOCAL lock_timeout = '5s'")
+                    for stmt in CL_DDL:
+                        await conn.execute(stmt)
             except Exception as e:  # noqa: BLE001
                 logger.error(f"customer_lifespan DDL failed: {type(e).__name__}: {e}")
 
@@ -1927,14 +1932,14 @@ async def lifespan(app: FastAPI):
             "the Collections Settlement Forecast accuracy tab will stay empty"
         )
 
-    # Customer Lifespan (#69) — nightly v4 → analytics_hub sync at 03:30 CST,
-    # plus a startup catch-up when the last good sync is older than 20 h.
+    # Customer Lifespan (#69) — HOURLY v4 → analytics_hub mirror at :35 CST (was
+    # 03:30 until 2026-12-02), plus a startup catch-up when the last good sync is > 2 h old.
     if settings.SAVINGS_DATABASE_URL:
         scheduler.add_job(
             _scheduled_customer_lifespan_sync,
-            CronTrigger(hour=3, minute=30, timezone="America/Chicago"),
-            id="daily_customer_lifespan_sync",
-            name="Customer Lifespan v4 sync + Excel-tail reconciliation",
+            CronTrigger(minute=35, timezone="America/Chicago"),
+            id="hourly_customer_lifespan_sync",
+            name="Customer Lifespan v4 mirror + workbook check",
             replace_existing=True,
         )
         _cl_catchup = asyncio.create_task(_startup_customer_lifespan_catchup())
@@ -2281,7 +2286,7 @@ async def lifespan(app: FastAPI):
         "daily_attrition_pipedrive": "Attrition → Pipedrive reactivation deals, 04:00 CST",
         "daily_attrition_pipedrive_watch": "Attrition → Pipedrive did-not-run alert, 05:00 CST",
         "daily_cash_forecast_snapshot": "Collections Settlement Forecast history, 06:30 CST",
-        "daily_customer_lifespan_sync": "Customer Lifespan v4 sync + reconciliation, 03:30 CST",
+        "hourly_customer_lifespan_sync": "Customer Lifespan v4 mirror (TMS + TMS3) + workbook check, hourly :35",
         "hourly_customer_lifespan_owners": "Customer Lifespan Pipedrive deal owners, hourly :20",
     }
     registered = {j.id for j in scheduler.get_jobs()}

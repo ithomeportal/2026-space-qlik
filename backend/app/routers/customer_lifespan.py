@@ -2,8 +2,9 @@
 
 Every customer since 2016: first and last load, lifespan, status, reactivations,
 cohorts by first year, survival, and the monthly new / lost / reactivated flow.
-Reads ``customer_lifespan_orders`` (analytics_hub) — the workbook's history to
-2026-08-31 plus the nightly v4 sync (``services/customer_lifespan_store``).
+Reads the ``customer_lifespan_effective`` view (analytics_hub): the workbook for
+2016-2020, McLeod v4 (TMS + TMS3, mirrored hourly) from 2021 — the same orders as
+Sales – Attrition to OPs (``services/customer_lifespan_store``, 2026-12-02).
 Definitions: ``services/customer_lifespan_core`` + ``_trends`` + ``_scope`` +
 ``_board``. Spec: docs/SPEC-CUSTOMER-LIFESPAN.md.
 
@@ -18,7 +19,7 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from enum import Enum
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -49,7 +50,7 @@ from app.services.customer_lifespan_scope import (
     shift_year,
     team_chips,
 )
-from app.services.customer_lifespan_store import CUTOVER, EXCEL_LAST_SHIP, TAIL_START
+from app.services.customer_lifespan_store import EXCEL_LAST_SHIP, EXCEL_UNTIL
 from app.services.customer_lifespan_trends import GRAINS, cohorts, flow_members, lifespan, trend
 
 logger = logging.getLogger(__name__)
@@ -101,8 +102,8 @@ class Scoped:
 SOURCES_SQL = """
 SELECT source, COUNT(*)::int AS orders, MIN(ship_date) AS first_ship,
        MAX(ship_date) AS last_ship, MAX(loaded_at) AS loaded_at,
-       COUNT(*) FILTER (WHERE voided_in_datalake)::int AS voided
-  FROM customer_lifespan_orders
+       0 AS voided
+  FROM customer_lifespan_effective
  GROUP BY source
 """
 LAST_SYNC_SQL = """
@@ -256,9 +257,11 @@ async def freshness(request: Request, _user: dict = Depends(require_report_acces
                for r in await pool.fetch(REFRESH_STATUS_SQL)}
     return {"success": True, "data": {
         "sources": sources,
-        "excel_last_ship": EXCEL_LAST_SHIP.isoformat(),
-        "cutover": CUTOVER.isoformat(),
-        "reconciliation_window_start": TAIL_START.isoformat(),
+        # The workbook counts up to EXCEL_UNTIL; v4 (TMS + TMS3) from there (2026-12-02).
+        "excel_last_ship": (EXCEL_UNTIL - timedelta(days=1)).isoformat(),
+        "cutover": EXCEL_UNTIL.isoformat(),
+        "reconciliation_window_start": EXCEL_UNTIL.isoformat(),
+        "workbook_last_ship": EXCEL_LAST_SHIP.isoformat(),
         "last_sync": _public_sync(last),
         "last_ok_sync_at": ok["finished_at"] if ok else None,
         "reconciliation": ok["reconciliation"] if ok else None,

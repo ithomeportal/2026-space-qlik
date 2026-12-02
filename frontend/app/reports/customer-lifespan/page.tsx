@@ -180,7 +180,7 @@ function LifespanContent() {
         <div className="h-4 w-px bg-[#E5E7EB]" />
         <Hourglass className="h-4 w-4 text-[#1B3A5C]" />
         <h1 className="text-sm font-semibold text-[#1B3A5C]">Customer Lifespan<FavoriteToggle /></h1>
-        <span className="rounded-full bg-[#DBEAFE] px-2 py-0.5 text-xs text-[#1D4ED8]">TMS · since 2016</span>
+        <span className="rounded-full bg-[#DBEAFE] px-2 py-0.5 text-xs text-[#1D4ED8]">TMS + TMS3 · since 2016</span>
         <div className="ml-auto flex flex-wrap items-center gap-3">
           <Segmented label="Division" value={division} options={DIVISIONS} onChange={setDivision} />
           <Segmented label="Lost after" value={window} options={WINDOW_OPTIONS} onChange={(v) => setParam("window", String(v), "90")} />

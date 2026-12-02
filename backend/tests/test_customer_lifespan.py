@@ -1,4 +1,4 @@
-"""Customer Lifespan (#69) — definitions, the nightly sync, the router, the 4-place mirror.
+"""Customer Lifespan (#69) — definitions, the hourly v4 mirror, the router, the 4-place mirror.
 
 The maths tests pin hand-computed numbers on a 3-customer fixture. The sync tests
 drive ``sync_from_datalake`` with stub pools that answer the EXPORTED statements
@@ -211,23 +211,80 @@ def test_loader_refuses_the_wrong_sheet():
 
 def test_v4_sql_applies_the_dfw_marker_rule():
     assert "TM4" in store.V4_ORDERS_SQL and "TEAM-DFW" in store.V4_ORDERS_SQL
-    assert "TRIM(v4.company_id)" not in store.V4_ORDERS_SQL       # sargable (pad variants)
+    where = store.V4_ORDERS_SQL.split("\n WHERE v4.company_id", 1)[1]
+    assert "TRIM(v4.company_id)" not in where and "TRIM(v4.team_id)" not in where   # sargable (pad variants)
+    assert where.startswith(" = ANY($1::text[])")
     assert store.division_of("TEAM-DFW") == "DFW" and store.division_of("TEAM3") == "CORP"
     assert store.division_of("TEAM5   ") == "CORP"
     assert store.division_of("TEAM9") == "OTHER" and store.division_of(None) == "OTHER"
     assert "TRIM(v4.customer_id) <> ''" in store.V4_ORDERS_SQL
-    rec = store.v4_records([{"order_id": "1", "ship_date": date(2026, 9, 2), "customer_id": "C",
-                             "customer_name": "N", "division_team": "TEAM-DFW", "revenue": 1,
-                             "carrier_pay": 0, "margin": 1}])
-    assert rec == [("TMS ", "1", date(2026, 9, 2), "C", "N", "DFW", 1, 0, 1)]
+    rec = store.v4_records([{"company_id": "TMS3", "order_id": "1", "ship_date": date(2026, 9, 2),
+                             "customer_id": "C", "customer_name": "N", "division_team": "TEAM-DFW",
+                             "revenue": 1, "carrier_pay": 0, "margin": 1}])
+    assert rec == [("TMS3", "1", date(2026, 9, 2), "C", "N", "DFW", 1, 0, 1)]
+    assert len(rec[0]) == len(store.STAGE_COLUMNS)
 
 
-def test_an_order_shifted_across_the_tail_start_is_not_a_gap():
-    """Review 2026-10-29: Excel ships 06-30, v4 departs 07-01 — the Excel row is kept."""
-    excel = [{"order_id": "5", "ship_date": date(2026, 6, 30), "revenue": 10}]
-    window = [{"order_id": "5", "ship_date": date(2026, 7, 1), "revenue": 10}]
-    r = store.reconcile(excel, [], window)
-    assert r["gap_fill_orders"] == 0 and r["excel_orders"] == 0 and r["missing_in_datalake"] == 0
+def test_v4_mirror_reads_tms_and_tms3_as_attrition_to_ops_does():
+    """Iris 2026-12-02: Coppel / Intl Paper MX / Nissan (TMS3) were missing."""
+    from app.routers import sales_attrition_to_ops as att
+
+    assert set(store.COMPANIES) == set(att.COMPANIES) == {"TMS", "TMS3"}
+    assert store.V4_FROM == date(2020, 12, 1) and store.EXCEL_UNTIL == date(2021, 1, 1)
+
+
+def test_effective_view_is_v4_from_2021_and_the_workbook_before():
+    v = store.EFFECTIVE_VIEW_DDL
+    assert v.count("UNION ALL") == 2
+    assert "e.ship_date < DATE '2021-01-01'" in v
+    # a workbook order v4 also holds counts once, from v4
+    assert "WHERE x.company_id = e.company_id AND x.order_id = e.order_id" in v
+    # the legacy branch only while the mirror is empty — never both families
+    assert v.count("NOT EXISTS (SELECT 1 FROM customer_lifespan_v4_orders)") == 1
+    assert v.count("AND EXISTS (SELECT 1 FROM customer_lifespan_v4_orders)") == 1
+    for alias in ("v", "e", "l"):
+        assert f"UPPER(COALESCE({alias}.customer_name, '')) NOT LIKE '%UNILINK%'" in v
+        assert f"UPPER(COALESCE({alias}.customer_name, '')) NOT LIKE '%OILTEX%'" in v
+    assert store.DDL[-1] == store.EFFECTIVE_VIEW_DDL            # after both tables exist
+
+
+def test_every_read_goes_through_the_effective_view():
+    from app.services import customer_lifespan_board as board
+
+    for sql in (core.CUSTOMER_MONTHS_SQL, core.CUSTOMER_MONTHS_RANGE_SQL, board.RECENT_SQL, rt.SOURCES_SQL):
+        assert "FROM customer_lifespan_effective" in sql
+        assert "customer_lifespan_orders" not in sql
+
+
+def test_a_load_is_an_order_with_revenue():
+    """Attrition to OPs counts COUNT(id) FILTER (total_charge <> 0); GM C/O CTSI had 1,418 $0 orders."""
+    from app.services import customer_lifespan_board as board
+
+    for sql in (core.CUSTOMER_MONTHS_SQL, core.CUSTOMER_MONTHS_RANGE_SQL):
+        assert "COUNT(*) FILTER (WHERE revenue <> 0)::int              AS loads" in sql
+        assert "MAX(ship_date)" in sql and "SUM(margin)" in sql       # activity + margin keep $0 orders
+    assert "ship_date > $1::date - 30 AND revenue <> 0" in board.RECENT_SQL
+    assert "ship_date <= $1::date - 30 AND revenue <> 0" in board.RECENT_SQL
+
+
+def test_upsert_writes_only_changed_rows_and_delete_removes_gone_orders():
+    assert "ON CONFLICT (company_id, order_id) DO UPDATE" in store.UPSERT_V4_SQL
+    assert "IS DISTINCT FROM" in store.UPSERT_V4_SQL
+    assert "FROM pg_temp.customer_lifespan_v4_stage" in store.UPSERT_V4_SQL
+    assert "NOT EXISTS (SELECT 1 FROM pg_temp.customer_lifespan_v4_stage" in store.DELETE_GONE_V4_SQL
+    assert store._rowcount("INSERT 0 12") == 12 and store._rowcount("DELETE 3") == 3
+    assert store._rowcount(None) == 0
+
+
+def test_reconciliation_keeps_the_page_shape():
+    r = store.reconciliation({"excel_orders": 10, "matched": 8, "excel_revenue": 100.4,
+                              "datalake_revenue": 100.0, "off_over_1usd": 1, "month_moved": 2,
+                              "missing_sample": ["3", "4"], "gap_orders": 5, "gap_revenue": 20.0})
+    assert r["window"] == ["2021-01-01", "2026-08-31"]
+    assert (r["excel_orders"], r["matched"], r["missing_in_datalake"], r["voided_in_datalake"]) == (10, 8, 2, 0)
+    assert r["revenue_diff"] == -0.4 and r["missing_sample"] == ["3", "4"]
+    assert (r["orders_revenue_off_over_1usd"], r["orders_ship_month_moved"]) == (1, 2)
+    assert (r["gap_fill_orders"], r["gap_fill_revenue"]) == (5, 20.0)
 
 
 def test_freshness_never_shows_the_raw_exception():
@@ -241,29 +298,21 @@ def test_freshness_never_shows_the_raw_exception():
     assert rt._public_sync(None) is None
 
 
-def test_reconcile_counts_orders():
-    excel = [{"order_id": "1", "ship_date": date(2026, 7, 31), "revenue": 100.4},
-             {"order_id": "2", "ship_date": date(2026, 8, 2), "revenue": 50},
-             {"order_id": "3", "ship_date": date(2026, 8, 3), "revenue": 70}]
-    v4_tail = [{"order_id": "1", "status": "D", "ship_date": date(2026, 8, 1), "revenue": 100},
-               {"order_id": "2", "status": "V", "ship_date": date(2026, 8, 2), "revenue": 50}]
-    window = [{"order_id": "9", "ship_date": date(2026, 8, 30), "revenue": 20},
-              {"order_id": "10", "ship_date": date(2026, 9, 2), "revenue": 99},
-              {"order_id": "1", "ship_date": date(2026, 8, 1), "revenue": 100}]
-    r = store.reconcile(excel, v4_tail, window)
-    assert (r["excel_orders"], r["matched"], r["missing_in_datalake"], r["voided_in_datalake"]) == (3, 1, 1, 1)
-    assert r["missing_sample"] == ["3"] and r["voided_ids"] == ["2"]
-    assert r["revenue_diff"] == -0.4 and r["orders_revenue_off_over_1usd"] == 0
-    assert r["orders_ship_month_moved"] == 1
-    assert (r["gap_fill_orders"], r["gap_fill_revenue"]) == (1, 20.0)
+class _Tx:
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
 
 
-class _Conn:
+class _HubConn:
     def __init__(self, hub):
         self.hub = hub
 
     def transaction(self):
-        return self
+        self.hub.calls.append(("tx-begin", "", ()))
+        return self.hub.tx
 
     async def __aenter__(self):
         return self
@@ -271,34 +320,95 @@ class _Conn:
     async def __aexit__(self, *exc):
         return False
 
-    async def execute(self, sql, *p):
-        self.hub.calls.append(("tx", sql, p))
-
-    async def executemany(self, sql, rows):
-        self.hub.calls.append(("tx-many", sql, (len(rows),)))
+    async def execute(self, sql, *p, timeout=None):
+        self.hub.calls.append(("conn", sql, p))
+        if sql in (store.UPSERT_V4_SQL, store.DELETE_GONE_V4_SQL):
+            assert timeout == store.MERGE_TIMEOUT
+        if sql == self.hub.fail_on:
+            raise RuntimeError("boom")
+        return {store.UPSERT_V4_SQL: "INSERT 0 7",
+                store.DELETE_GONE_V4_SQL: f"DELETE {self.hub.removed}"}.get(sql, "OK")
 
     async def fetchval(self, sql, *p):
-        self.hub.calls.append(("tx", sql, p))
-        return 5 if sql == store.COUNT_V4_SQL else 1
+        self.hub.calls.append(("conn", sql, p))
+        if sql == store.TRY_LOCK_SQL:
+            return self.hub.lock_free
+        if sql == store.LOG_START_SQL:
+            return 42
+        assert sql == store.COUNT_V4_SQL
+        return self.hub.stored
+
+    async def fetchrow(self, sql, *p):
+        assert sql == store.RECON_SQL and p == (store.EXCEL_UNTIL, store.EXCEL_LAST_SHIP)
+        if self.hub.recon_fails:
+            raise RuntimeError("recon down")
+        return {"excel_orders": 3, "matched": 3, "excel_revenue": 1.0, "datalake_revenue": 1.0,
+                "off_over_1usd": 0, "month_moved": 0, "missing_sample": [], "gap_orders": 1,
+                "gap_revenue": 9.0}
+
+    async def copy_records_to_table(self, table, *, records, columns):
+        assert table == store.STAGE_TABLE and columns == store.STAGE_COLUMNS
+        if self.hub.fail_on == "copy":
+            raise RuntimeError("copy broke")
+        self.hub.copied.append(len(records))
+
+
+class _RecTx:
+    def __init__(self):
+        self.rolled_back = False
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, *exc):
+        self.rolled_back = exc_type is not None
+        return False
 
 
 class _Hub:
-    def __init__(self, stored=0, tail=()):
-        self.calls, self.stored, self.tail = [], stored, list(tail)
-
-    async def fetchval(self, sql, *p):
-        self.calls.append(("hub", sql, p))
-        return {store.LOG_START_SQL: 42, store.COUNT_V4_SQL: self.stored}[sql]
-
-    async def fetch(self, sql, *p):
-        assert sql == store.EXCEL_TAIL_SQL and p == (store.TAIL_START - store.SHIP_SHIFT_MARGIN,)
-        return self.tail
-
-    async def execute(self, sql, *p):
-        self.calls.append(("hub", sql, p))
+    def __init__(self, stored=0, removed=2, lock_free=True, fail_on=None, recon_fails=False):
+        self.calls, self.stored, self.copied = [], stored, []
+        self.removed, self.lock_free, self.fail_on, self.recon_fails = removed, lock_free, fail_on, recon_fails
+        self.tx = _RecTx()
 
     def acquire(self):
-        return _Conn(self)
+        return _HubConn(self)
+
+    def sql(self, kind=None):
+        return [sql for k, sql, _ in self.calls if kind is None or k == kind]
+
+    def params(self, sql):
+        return [p for _, s, p in self.calls if s == sql]
+
+
+class _Cursor:
+    def __init__(self, rows, size):
+        self.rows, self.size = list(rows), size
+
+    async def fetch(self, n):
+        assert n == store.CHUNK_ROWS
+        out, self.rows = self.rows[:self.size], self.rows[self.size:]
+        return out
+
+
+class _GoldConn:
+    def __init__(self, gold):
+        self.gold = gold
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    def transaction(self, readonly=False):
+        assert readonly is True
+        return _Tx()
+
+    async def cursor(self, sql, *p):
+        assert sql == store.V4_ORDERS_SQL
+        self.gold.calls.append((sql, p))
+        return _Cursor(self.gold.rows, 2)
 
 
 class _Gold:
@@ -309,33 +419,35 @@ class _Gold:
         assert sql == store.V4_FRESHNESS_SQL
         return self.last_write
 
-    async def fetch(self, sql, *p):
-        self.calls.append((sql, p))
-        if sql == store.V4_ORDERS_SQL:
-            return self.rows
-        assert sql == store.V4_BY_ID_SQL
-        return [{"order_id": "1", "status": "D", "ship_date": date(2026, 8, 1), "revenue": 10}]
+    def acquire(self):
+        return _GoldConn(self)
 
 
 NOW = datetime(2026, 10, 29, 3, 30)
-V4_ROW = {"order_id": "7", "ship_date": date(2026, 9, 3), "customer_id": "C", "customer_name": "N",
-          "division_team": "TEAM1", "revenue": 10, "carrier_pay": 5, "margin": 5}
+V4_ROW = {"company_id": "TMS ", "order_id": "7", "ship_date": date(2026, 9, 3), "customer_id": "C",
+          "customer_name": "N", "division_team": "TEAM1", "revenue": 10, "carrier_pay": 5, "margin": 5}
 
 
 @pytest.mark.asyncio
-async def test_sync_replaces_v4_rows_in_one_transaction_and_logs_ok():
-    hub = _Hub(tail=[{"order_id": "1", "ship_date": date(2026, 7, 2), "revenue": 10}])
-    gold = _Gold(NOW - timedelta(minutes=20), [V4_ROW])
+async def test_sync_stages_in_chunks_merges_in_one_transaction_and_logs_ok():
+    hub = _Hub(stored=8)                                            # under the 200-row shrink floor
+    gold = _Gold(NOW - timedelta(minutes=20), [V4_ROW] * 5)
     out = await store.sync_from_datalake(hub, gold, NOW)
-    assert out["v4_rows"] == 1 and out["matched"] == 1
-    tx = [sql for kind, sql, _ in hub.calls if kind.startswith("tx")]
-    assert tx[:3] == [store.DELETE_V4_SQL, store.INSERT_V4_SQL, store.MARK_VOIDED_SQL]
-    orders_call = gold.calls[0]
-    assert orders_call[1][0] == ["TMS", "TMS "] and orders_call[1][1] == ["D", "P"]
-    assert orders_call[1][2] == datetime(2026, 7, 1)
-    assert gold.calls[1][1][1] == ["1", "1       "]                # ids padded to varchar(8)
-    ok = [p for kind, sql, p in hub.calls if sql == store.LOG_OK_SQL]
-    assert ok and ok[0][0] == 42
+    assert hub.copied == [2, 2, 1]                                  # chunked, never all at once
+    assert out["v4_rows"] == 5 and (out["written"], out["removed"]) == (7, 2)
+    seq = [sql for k, sql, _ in hub.calls if k in ("conn", "tx-begin")]
+    assert seq[:2] == [store.TRY_LOCK_SQL, store.LOG_START_SQL]
+    i = seq.index("")                                               # the merge transaction opens…
+    assert seq[2:4] == [store.DROP_STAGE_SQL, store.STAGE_DDL]      # …only after the stage is full
+    assert store.ANALYZE_STAGE_SQL in seq[:i]
+    assert seq[i + 1:i + 3] == [store.UPSERT_V4_SQL, store.DELETE_GONE_V4_SQL]
+    assert seq[-3:] == [store.DROP_STAGE_SQL, store.LOG_OK_SQL, store.UNLOCK_SQL]
+    args = gold.calls[0][1]
+    assert set(args[0]) == {"TMS", "TMS ", "TMS3"}
+    assert args[1] == ["D", "P"] and args[2] == datetime(2020, 12, 1)
+    assert "TEAM-DFW" in args[3] and "TEAM1   " in args[3]          # Attrition's team list, padded
+    ok = hub.params(store.LOG_OK_SQL)
+    assert ok and ok[0][0] == 42 and ok[0][3] == 1                  # gap fills from the check
 
 
 @pytest.mark.asyncio
@@ -348,9 +460,61 @@ async def test_sync_refuses_and_records_the_failure(last_write, stored, match):
     hub = _Hub(stored=stored)
     with pytest.raises(RuntimeError, match=match):
         await store.sync_from_datalake(hub, _Gold(last_write, [V4_ROW]), NOW)
-    failed = [p for kind, sql, p in hub.calls if sql == store.LOG_FAILED_SQL]
+    failed = hub.params(store.LOG_FAILED_SQL)
     assert failed and failed[0][0] == 42
-    assert not any(sql == store.DELETE_V4_SQL for _, sql, _ in hub.calls)
+    assert store.UPSERT_V4_SQL not in hub.sql() and store.DELETE_GONE_V4_SQL not in hub.sql()
+    assert hub.sql()[-1] == store.UNLOCK_SQL
+
+
+@pytest.mark.asyncio
+async def test_a_mass_delete_is_refused_and_rolled_back():
+    """A partial gold reload with a fresh updated_dt must not wipe history (review 2026-12-02)."""
+    hub = _Hub(stored=100_000, removed=40_000)
+    with pytest.raises(RuntimeError, match="would remove 40000"):
+        await store.sync_from_datalake(hub, _Gold(NOW, [V4_ROW] * 60_000), NOW)
+    assert hub.tx.rolled_back is True and hub.params(store.LOG_FAILED_SQL)
+
+
+@pytest.mark.asyncio
+async def test_a_second_sync_skips_while_one_runs():
+    hub = _Hub(lock_free=False)
+    assert await store.sync_from_datalake(hub, _Gold(NOW, [V4_ROW]), NOW) == {"skipped": True}
+    assert hub.sql() == [store.TRY_LOCK_SQL]                        # no log row, no unlock of a lock not held
+
+
+@pytest.mark.asyncio
+async def test_a_failed_copy_drops_the_stage_and_surfaces_the_real_error():
+    hub = _Hub(fail_on="copy")
+    with pytest.raises(RuntimeError, match="copy broke"):
+        await store.sync_from_datalake(hub, _Gold(NOW, [V4_ROW]), NOW)
+    assert store.DROP_STAGE_SQL in hub.sql()[3:] and hub.params(store.LOG_FAILED_SQL)
+
+
+@pytest.mark.asyncio
+async def test_a_failing_stage_drop_never_masks_the_error():
+    hub = _Hub(fail_on=store.DROP_STAGE_SQL)
+    with pytest.raises(RuntimeError, match="boom"):              # the FIRST drop, before staging
+        await store.sync_from_datalake(hub, _Gold(NOW, [V4_ROW]), NOW)
+    failed = hub.params(store.LOG_FAILED_SQL)
+    assert failed and "boom" in failed[0][1]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_workbook_check_keeps_the_sync_ok():
+    hub = _Hub(recon_fails=True)
+    out = await store.sync_from_datalake(hub, _Gold(NOW, [V4_ROW]), NOW)
+    assert out["written"] == 7 and out["matched"] is None
+    ok = hub.params(store.LOG_OK_SQL)
+    assert ok and ok[0][3] is None and ok[0][5] == "null" and not hub.params(store.LOG_FAILED_SQL)
+
+
+def test_team_scope_and_company_key_match_attrition_to_ops():
+    from app.routers import sales_attrition_to_ops as att
+
+    assert set(store.SALES_TEAMS) == set(att.ALL_TEAMS)
+    assert "v4.team_id = ANY($4::text[])" in store.V4_ORDERS_SQL
+    assert "rpad(TRIM(v4.company_id), 4)         AS company_id" in store.V4_ORDERS_SQL
+    assert "LEFT JOIN customer_lifespan_v4_orders o" in store.UPSERT_V4_SQL
 
 
 @pytest.mark.asyncio
@@ -465,9 +629,13 @@ def test_four_place_mirror_and_roles():
 
 def test_job_is_scheduled_and_on_the_roster():
     src = (ROOT / "backend/app/main.py").read_text()
-    assert 'id="daily_customer_lifespan_sync"' in src
+    assert 'id="hourly_customer_lifespan_sync"' in src and "daily_customer_lifespan_sync" not in src
+    job = src.split('id="hourly_customer_lifespan_sync"', 1)[0].rsplit("scheduler.add_job(", 1)[1]
+    assert 'CronTrigger(minute=35, timezone="America/Chicago")' in job
     roster = src.split("EXPECTED_JOBS = {", 1)[1].split("}", 1)[0]
-    assert '"daily_customer_lifespan_sync":' in roster
+    assert '"hourly_customer_lifespan_sync":' in roster
+    catchup = src.split("async def _startup_customer_lifespan_catchup", 1)[1].split("\nasync def ", 1)[0]
+    assert "timedelta(hours=2)" in catchup
     body = src.split("async def _scheduled_customer_lifespan_sync", 1)[1].split("\nasync def ", 1)[0]
     assert "raise" in body and "invalidate_cache()" in body
 
@@ -487,3 +655,17 @@ async def test_live_gold_statements_parse():
         assert await conn.fetchval(store.V4_FRESHNESS_SQL) is not None
     finally:
         await conn.close()
+
+
+def test_workbook_check_never_uses_not_in():
+    """Live replay 2026-12-02: ``NOT IN (subquery)`` over 207k orders ran > 9 minutes."""
+    assert "NOT IN (" not in store.RECON_SQL.upper()
+    assert store.RECON_SQL.count("NOT EXISTS") == 2
+
+
+def test_page_says_where_the_rows_come_from():
+    bar = (ROOT / "frontend/app/reports/customer-lifespan/DataSourcesBar.tsx").read_text()
+    assert "same orders as Sales – Attrition to OPs" in bar and "TMS + TMS3" in bar
+    assert "every hour" in bar and "03:30" not in bar
+    page = (ROOT / "frontend/app/reports/customer-lifespan/page.tsx").read_text()
+    assert "TMS + TMS3 · since 2016" in page

@@ -331,7 +331,7 @@ def test_tile_counts_at_a_past_period_use_only_what_was_known_then():
 
 
 def test_recent_sql_binds_the_period_end_and_skips_voided():
-    assert "$1::date - 395" in board.RECENT_SQL and "NOT voided_in_datalake" in board.RECENT_SQL
+    assert "$1::date - 395" in board.RECENT_SQL and "FROM customer_lifespan_effective" in board.RECENT_SQL
 
 
 # ------------------------------------------------------------------ router

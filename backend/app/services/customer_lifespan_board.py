@@ -15,6 +15,7 @@ Definitions (operator-visible in the plan, 2026-11-04):
   its monthly average over the 365 days before them (or since its first load).
   A customer with NO load in the last 30 days is left out (Iris 2026-11-09): it has
   stopped, not declined, and the At Risk table already lists it.
+* A load is an order with revenue ≠ 0 (``customer_lifespan_core``, 2026-12-02).
 """
 from __future__ import annotations
 
@@ -39,12 +40,11 @@ MIN_AVG_MONTHLY_LOADS = 2.0 # under this, one load more or less is noise
 #: Exact-day facts the month rows cannot give, per customer × division up to ``$1``.
 RECENT_SQL = """
 SELECT customer_id, division,
-       COUNT(*) FILTER (WHERE ship_date > $1::date - 30)::int              AS loads_30,
-       COUNT(*) FILTER (WHERE ship_date <= $1::date - 30)::int             AS loads_base,
+       COUNT(*) FILTER (WHERE ship_date > $1::date - 30 AND revenue <> 0)::int  AS loads_30,
+       COUNT(*) FILTER (WHERE ship_date <= $1::date - 30 AND revenue <> 0)::int AS loads_base,
        COALESCE(SUM(margin) FILTER (WHERE ship_date > $1::date - 90), 0)::float8 AS margin_90
-  FROM customer_lifespan_orders
- WHERE NOT voided_in_datalake
-   AND ship_date > $1::date - 395 AND ship_date <= $1::date
+  FROM customer_lifespan_effective
+ WHERE ship_date > $1::date - 395 AND ship_date <= $1::date
  GROUP BY customer_id, division
 """
 

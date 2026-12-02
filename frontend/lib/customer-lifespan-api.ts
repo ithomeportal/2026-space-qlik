@@ -231,6 +231,8 @@ export interface Freshness {
   excel_last_ship: string
   cutover: string
   reconciliation_window_start: string
+  /** The workbook's own last ship date; it only counts up to ``excel_last_ship`` (2026-12-02). */
+  workbook_last_ship?: string
   last_sync: { status: string; finished_at: string | null; started_at: string; error: string | null } | null
   last_ok_sync_at: string | null
   reconciliation: string | null

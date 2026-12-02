@@ -1051,10 +1051,9 @@ CUSTOM_REPORTS = [
         "description": "Every customer since 2016 - first and last load, lifespan, active / at risk / lost, reactivations, cohorts by first year, survival curve and the monthly new vs lost customer flow, CORP / DFW / all",
         "note": (
             "Request 2026-10-29 (Bruce's '2016-2026 Analysis.xlsx'). History "
-            "2016-01 → 2026-08-31 from the workbook (363,028 movements = "
-            "orders), then mcleod_gld_budget_report_v4 nightly at 03:30 CST "
-            "into analytics_hub customer_lifespan_orders. The workbook's last "
-            "two months are re-checked against v4 every night. TMS only. "
+            "2016-2020 from the workbook; from 2021 mcleod_gld_budget_report_v4 "
+            "(TMS + TMS3), mirrored hourly — the same orders as Sales - Attrition "
+            "to OPs. Loads = orders with revenue; Unilink / Oiltex left out. "
             "Spec: docs/SPEC-CUSTOMER-LIFESPAN.md."
         ),
         "category": "Sales",
