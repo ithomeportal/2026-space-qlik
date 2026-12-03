@@ -30,7 +30,8 @@ Data sources:
 The v4-based panels LEFT JOIN public.mcleod_gld_movement for carrier name.
 
 Filter contract:
-- range    : "mtd" | "ytd" | "full" | "custom"  (default mtd)
+- range    : "today" | "wtd" | "qtd" | "mtd" | "ytd" | "full" | "custom"  (default mtd;
+             today/wtd/qtd are the AI chat presets — an unknown value is the full year)
 - start_date / end_date : ISO dates (used when range="custom")
 - division : "CORP" | "DFW" | "" (all)
 - team     : one of CORP_TEAMS ∪ DFW_SUB_TEAMS | "" (all)
@@ -124,6 +125,12 @@ def _resolve_range(
 ) -> tuple[date, date]:
     today = cst_today()
     today_clamped = max(YEAR_START, min(YEAR_END, today))
+    if rng == "today":
+        return today_clamped, today_clamped
+    if rng == "wtd":  # Monday-start week, never before the report year (AI chat preset)
+        return max(YEAR_START, today_clamped - timedelta(days=today_clamped.weekday())), today_clamped
+    if rng == "qtd":
+        return today_clamped.replace(month=3 * ((today_clamped.month - 1) // 3) + 1, day=1), today_clamped
     if rng == "mtd":
         return today_clamped.replace(day=1), today_clamped
     if rng == "ytd":

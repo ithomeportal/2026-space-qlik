@@ -12,9 +12,7 @@ from __future__ import annotations
 import json
 import uuid
 from datetime import date, datetime, timezone
-from types import SimpleNamespace
 
-import anthropic
 import httpx
 import pytest
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -188,16 +186,20 @@ def _build_app(seen: list):
 
 
 def _text(t):
-    return SimpleNamespace(type="text", text=t)
+    return {"_text": t}
 
 
 def _tool(name, inp, tid=None):
-    return SimpleNamespace(type="tool_use", id=tid or f"tu_{uuid.uuid4().hex[:8]}", name=name, input=inp)
+    return {"id": tid or f"call_{uuid.uuid4().hex[:8]}", "type": "function",
+            "function": {"name": name, "arguments": json.dumps(inp)}}
 
 
-def _resp(*blocks, stop=None):
-    stop = stop or ("tool_use" if any(b.type == "tool_use" for b in blocks) else "end_turn")
-    return SimpleNamespace(content=list(blocks), stop_reason=stop, stop_details=None, _request_id="req_test")
+def _resp(*blocks, finish=None):
+    """An OpenAI chat-completions body, as the local vLLM returns it."""
+    text = "".join(b["_text"] for b in blocks if "_text" in b)
+    calls = [b for b in blocks if "function" in b]
+    message = {"role": "assistant", "content": text or None, "tool_calls": calls or None}
+    return {"choices": [{"message": message, "finish_reason": finish or ("tool_calls" if calls else "stop")}]}
 
 
 class _Script:
@@ -210,7 +212,8 @@ class _Script:
 
     async def __call__(self, **kwargs):
         # snapshot messages: the loop appends to its own list afterwards
-        self.calls.append({**kwargs, "messages": list(kwargs["messages"])})
+        self.calls.append({**kwargs, "messages": list(kwargs["messages"]),
+                           "system": kwargs["messages"][0]["content"]})
         if len(self.responses) > 1 or not self.repeat_last:
             return self.responses.pop(0)
         return self.responses[0]
@@ -219,7 +222,8 @@ class _Script:
 @pytest.fixture(autouse=True)
 def configured(monkeypatch):
     monkeypatch.setattr(ai_chat_tools.settings, "PROXY_SHARED_SECRET", PROXY_SECRET, raising=False)
-    monkeypatch.setattr(ai_chat_tools.settings, "ANTHROPIC_API_KEY", "sk-ant-test", raising=False)
+    monkeypatch.setattr(ai_chat_tools.settings, "LOCAL_LLM_ANALYST_TOKEN", "analyst-test-token", raising=False)
+    monkeypatch.setattr(ai_chat_tools.settings, "LOCAL_LLM_ANALYST_URL", "", raising=False)
     monkeypatch.setattr(ai_chat_tools.settings, "SPACE_AI_MODEL", "", raising=False)
     monkeypatch.setattr(ai_chat_tools.settings, "TEAMS_BOT_ASSERTION_SECRET", "s" * 40, raising=False)
     bot_assertion.reset_state()
@@ -243,16 +247,20 @@ def _ask(client, message="How is HD Spot doing?", **extra):
 
 
 def _tool_results(call):
-    """All tool_result blocks the loop sent in the LAST user message of a model call."""
-    last = call["messages"][-1]
-    return [b for b in last["content"] if isinstance(b, dict) and b.get("type") == "tool_result"]
+    """The tool messages the loop sent after the LAST assistant turn of a model call."""
+    msgs = call["messages"]
+    last_assistant = max(i for i, m in enumerate(msgs) if m["role"] == "assistant")
+    prefix = ai_chat_agent.TOOL_ERROR_PREFIX
+    return [{"tool_use_id": m["tool_call_id"], "is_error": m["content"].startswith(prefix),
+             "content": m["content"].removeprefix(prefix)}
+            for m in msgs[last_assistant + 1:] if m["role"] == "tool"]
 
 
 # ---------------------------------------------------------------- configuration
 
 
-def test_503_when_anthropic_key_unset(client, monkeypatch):
-    monkeypatch.setattr(ai_chat_tools.settings, "ANTHROPIC_API_KEY", "")
+def test_503_when_analyst_token_unset(client, monkeypatch):
+    monkeypatch.setattr(ai_chat_tools.settings, "LOCAL_LLM_ANALYST_TOKEN", "")
     resp = _ask(client)
     assert resp.status_code == 503
     assert resp.json() == {"detail": "ai chat not configured"}
@@ -263,23 +271,38 @@ def test_401_without_any_credentials(client):
     assert resp.status_code == 401
 
 
-def test_default_model_is_the_current_sonnet():
-    assert ai_chat_agent.DEFAULT_MODEL == "claude-sonnet-5-5"
+def test_default_model_is_the_local_analyst():
+    assert ai_chat_agent.DEFAULT_MODEL == "analyst"
+    assert ai_chat_agent.DEFAULT_BASE_URL == "https://llm.unilinkportal.com/analyst"
+
+
+def test_no_external_llm_sdk_is_imported():
+    """Owner policy 2026-12-03 (fleet R71): no external LLM for any /BOT app."""
+    import sys
+    from pathlib import Path
+
+    assert "anthropic" not in sys.modules or not hasattr(ai_chat_agent, "anthropic")
+    src = Path(ai_chat_agent.__file__).read_text()
+    assert "import anthropic" not in src and "api.anthropic.com" not in src
 
 
 def test_settings_declare_the_three_env_vars():
     from app.config import Settings
 
     fields = Settings.model_fields
-    for name in ("ANTHROPIC_API_KEY", "SPACE_AI_MODEL", "TEAMS_BOT_ASSERTION_SECRET"):
+    for name in ("LOCAL_LLM_ANALYST_TOKEN", "LOCAL_LLM_ANALYST_URL", "SPACE_AI_MODEL",
+                 "TEAMS_BOT_ASSERTION_SECRET"):
         assert name in fields
+    assert "ANTHROPIC_API_KEY" not in fields
 
 
 def test_render_yaml_documents_the_env_vars_unsynced():
     from pathlib import Path
 
     text = (Path(__file__).resolve().parents[2] / "render.yaml").read_text()
-    for name in ("ANTHROPIC_API_KEY", "SPACE_AI_MODEL", "TEAMS_BOT_ASSERTION_SECRET"):
+    assert "ANTHROPIC_API_KEY" not in text
+    for name in ("LOCAL_LLM_ANALYST_TOKEN", "LOCAL_LLM_ANALYST_URL", "SPACE_AI_MODEL",
+                 "TEAMS_BOT_ASSERTION_SECRET"):
         idx = text.index(f"key: {name}")
         assert "sync: false" in text[idx: idx + 200]
 
@@ -326,24 +349,24 @@ def test_model_request_is_built_from_settings_and_the_six_tools(client, monkeypa
     _ask(client, history=[{"role": "user", "content": "earlier q"},
                           {"role": "assistant", "content": "earlier a"}])
     call = script.calls[0]
-    assert call["model"] == "claude-sonnet-5-5"
-    assert [t["name"] for t in call["tools"]] == [
+    assert call["model"] == "analyst"
+    assert call["tool_choice"] == "auto"
+    assert [t["function"]["name"] for t in call["tools"]] == [
         "list_reports", "ceo_cockpit_summary", "list_report_sections", "get_report_section",
         "daily_brief", "compute",
     ]
-    system = call["system"] if isinstance(call["system"], str) else json.dumps(call["system"])
-    assert "never invent" in system.lower()
+    assert "never invent" in call["system"].lower()
     roles = [m["role"] for m in call["messages"]]
-    assert roles == ["user", "assistant", "user"]
-    assert call["messages"][-1]["content"][-1]["text"].endswith("How is HD Spot doing?")
+    assert roles == ["system", "user", "assistant", "user"]
+    assert call["messages"][-1]["content"].endswith("How is HD Spot doing?")
 
 
 def test_spaceai_model_env_overrides_the_default(client, monkeypatch):
-    monkeypatch.setattr(ai_chat_tools.settings, "SPACE_AI_MODEL", "claude-opus-5-5")
+    monkeypatch.setattr(ai_chat_tools.settings, "SPACE_AI_MODEL", "analyst-v2")
     script = _Script(_resp(_text("ok")))
     monkeypatch.setattr(ai_chat_agent, "create_message", script)
     _ask(client)
-    assert script.calls[0]["model"] == "claude-opus-5-5"
+    assert script.calls[0]["model"] == "analyst-v2"
 
 
 # ---------------------------------------------------------------- in-process execution
@@ -675,8 +698,9 @@ def test_max_six_tool_rounds_then_a_forced_final_answer(client, monkeypatch):
     resp = _ask(client)
     assert resp.status_code == 200, resp.text
     assert len(script.calls) == 7, "6 tool rounds + 1 forced final call"
-    assert all(c.get("tool_choice", {"type": "auto"})["type"] == "auto" for c in script.calls[:6])
-    assert script.calls[6]["tool_choice"] == {"type": "none"}
+    assert all(c["tool_choice"] == "auto" for c in script.calls[:6])
+    assert script.calls[6]["tool_choice"] == "none"
+    assert script.calls[6]["messages"][-1] == {"role": "user", "content": ai_chat_agent.FINAL_ROUND_NOTE}
     assert resp.json()["answer"] == "Here is what I found so far."
 
 
@@ -706,7 +730,7 @@ def test_parallel_tool_calls_are_answered_in_one_user_message(client, monkeypatc
 
 def test_model_failure_is_502_with_a_generic_message(client, monkeypatch, caplog):
     async def boom(**_):
-        raise anthropic.APIConnectionError(request=None)  # type: ignore[arg-type]
+        raise httpx.ConnectError("gpu box unreachable")
 
     monkeypatch.setattr(ai_chat_agent, "create_message", boom)
     resp = _ask(client)
@@ -714,13 +738,62 @@ def test_model_failure_is_502_with_a_generic_message(client, monkeypatch, caplog
     assert resp.json() == {"detail": "ai model call failed"}
 
 
-def test_refusal_is_a_200_with_a_plain_answer(client, monkeypatch):
-    refusal = SimpleNamespace(content=[], stop_reason="refusal",
-                              stop_details=SimpleNamespace(category="general_harms"), _request_id="r")
-    monkeypatch.setattr(ai_chat_agent, "create_message", _Script(refusal))
+def test_http_error_status_is_502(client, monkeypatch):
+    async def unauthorized(**_):
+        req = httpx.Request("POST", "https://llm.unilinkportal.com/analyst/v1/chat/completions")
+        raise httpx.HTTPStatusError("401", request=req, response=httpx.Response(401, request=req))
+
+    monkeypatch.setattr(ai_chat_agent, "create_message", unauthorized)
+    assert _ask(client).status_code == 502
+
+
+def test_unexpected_body_shape_is_502(client, monkeypatch):
+    monkeypatch.setattr(ai_chat_agent, "create_message", _Script({"error": "x"}))
+    assert _ask(client).status_code == 502
+
+
+def test_empty_reply_is_a_200_with_a_plain_answer(client, monkeypatch):
+    monkeypatch.setattr(ai_chat_agent, "create_message", _Script(_resp(finish="length")))
     resp = _ask(client)
     assert resp.status_code == 200
-    assert resp.json()["answer"]
+    assert resp.json()["answer"] == ai_chat_agent.EMPTY_ANSWER
+
+
+def test_think_block_and_tool_markup_never_reach_the_user(client, monkeypatch):
+    monkeypatch.setattr(ai_chat_agent, "create_message",
+                        _Script(_resp(_text("<think>plan</think>**Answer**"))))
+    assert _ask(client).json()["answer"] == "**Answer**"
+    monkeypatch.setattr(ai_chat_agent, "create_message",
+                        _Script(_resp(_text('<tool_call>{"name":"x"}</tool_call>'))))
+    assert _ask(client).json()["answer"] == ai_chat_agent.EMPTY_ANSWER
+
+
+def test_invalid_json_arguments_are_an_error_result(client, monkeypatch):
+    bad = {"id": "c1", "type": "function", "function": {"name": "list_reports", "arguments": "{not json"}}
+    script = _Script(_resp(bad), _resp(_text("ok")))
+    monkeypatch.setattr(ai_chat_agent, "create_message", script)
+    _ask(client)
+    result = _tool_results(script.calls[1])[0]
+    assert result["is_error"] is True and "JSON" in result["content"]
+
+
+def test_slow_tool_phase_forces_the_final_answer_early(client, monkeypatch):
+    monkeypatch.setattr(ai_chat_agent, "TOOL_PHASE_DEADLINE_SECONDS", 0.0)
+    script = _Script(_resp(_tool("list_reports", {})), _resp(_text("partial answer")))
+    monkeypatch.setattr(ai_chat_agent, "create_message", script)
+    resp = _ask(client)
+    assert resp.json()["answer"] == "partial answer"
+    assert len(script.calls) == 2 and script.calls[1]["tool_choice"] == "none"
+
+
+def test_client_sends_the_analyst_token_to_the_default_url(monkeypatch):
+    monkeypatch.setattr(ai_chat_agent, "_client", None)
+    client = ai_chat_agent._get_client()
+    assert str(client.base_url).rstrip("/") == "https://llm.unilinkportal.com/analyst"
+    assert client.headers["Authorization"] == "Bearer analyst-test-token"
+    monkeypatch.setattr(ai_chat_tools.settings, "LOCAL_LLM_ANALYST_URL", "https://other.example/analyst/")
+    assert str(ai_chat_agent._get_client().base_url).rstrip("/") == "https://other.example/analyst"
+    monkeypatch.setattr(ai_chat_agent, "_client", None)
 
 
 # ---------------------------------------------------------------- data_as_of
@@ -818,7 +891,7 @@ def test_bot_assertion_end_to_end(seen, monkeypatch):
 
 
 def test_no_module_imports_httpx_for_the_sdk():
-    """anthropic 1.x runs on httpx2; the in-process client stays on httpx."""
+    """The in-process report client stays on the app's pinned httpx."""
     assert ai_chat_tools.httpx is httpx
 
 
@@ -870,7 +943,7 @@ def test_tool_calls_are_capped_per_question(client, monkeypatch, seen):
     assert executed == ai_chat_agent.MAX_TOOLS_PER_QUESTION == 12
     # budget spent after 3 rounds of 4 ⇒ straight to the forced final answer
     assert len(script.calls) == 4
-    assert script.calls[3]["tool_choice"] == {"type": "none"}
+    assert script.calls[3]["tool_choice"] == "none"
 
 
 # ---------------------------------------------------------------- review round 2
@@ -959,10 +1032,10 @@ def test_overall_budget_fits_inside_the_bot_timeout():
 
 
 def test_model_call_budget_settings():
-    assert ai_chat_agent.MAX_TOKENS == 8000
-    assert ai_chat_agent.MAX_RETRIES == 1
-    client = ai_chat_agent._get_client()
-    assert client.max_retries == 1
+    # 32k served context: system + tools + up to 12 tool results must leave room for the answer
+    assert ai_chat_agent.MAX_TOKENS == 1500
+    assert ai_chat_agent.TOOL_PHASE_DEADLINE_SECONDS < ai_chat.AI_CHAT_TIMEOUT_SECONDS
+    assert ai_chat_agent.REQUEST_TIMEOUT_SECONDS <= 60
 
 
 def test_system_prompt_forbids_totals_over_truncated_lists():
@@ -1068,3 +1141,47 @@ def test_dates_with_a_conflicting_range_are_rejected():
 def test_a_route_without_a_range_param_is_left_alone():
     _p, _path, clean = _validate("corp-t1-direct-compare", "by-customer-diff", {"p1_start_date": "2026-10-01"})
     assert clean == {"p1_start_date": "2026-10-01"}
+
+
+# ---------------------------------------------------------------- range presets → explicit dates
+
+DATED = {"/api/custom/hd-spot/summary": _spec("range", "start_date", "end_date"),
+         "/api/custom/hd-spot/freshness": _spec()}
+
+
+def _dated(params):
+    return validate_section_call("hd-spot", "summary", params, catalog_keys=CATALOG_KEYS, get_paths=DATED)[2]
+
+
+@pytest.fixture
+def wednesday(monkeypatch):
+    monkeypatch.setattr(ai_chat_tools, "cst_today", lambda: date(2026, 12, 2))
+
+
+@pytest.mark.parametrize("rng,start,end", [
+    ("today", "2026-12-02", "2026-12-02"),
+    ("yesterday", "2026-12-01", "2026-12-01"),
+    ("wtd", "2026-11-30", "2026-12-02"),
+    ("last_week", "2026-11-23", "2026-11-29"),
+    ("qtd", "2026-10-01", "2026-12-02"),
+    ("last_month", "2026-11-01", "2026-11-30"),
+])
+def test_presets_most_routers_lack_become_custom_dates(wednesday, rng, start, end):
+    """Unknown presets silently mean the WHOLE YEAR on most report routers (2026-12-03:
+    'negative loads this week' answered with YTD totals)."""
+    assert _dated({"range": rng}) == {"range": "custom", "start_date": start, "end_date": end}
+
+
+@pytest.mark.parametrize("rng", ["mtd", "ytd"])
+def test_universal_presets_pass_through(wednesday, rng):
+    assert _dated({"range": rng}) == {"range": rng}
+
+
+def test_preset_on_a_route_without_dates_is_left_alone(wednesday):
+    assert _validate("hd-spot", "summary", {"range": "wtd"})[2] == {"range": "wtd"}
+
+
+def test_range_description_names_the_presets():
+    desc = json.dumps(ai_chat_tools.TOOL_DEFINITIONS)
+    for preset in ("today", "yesterday", "wtd", "last_week", "mtd", "last_month", "qtd", "ytd"):
+        assert preset in desc

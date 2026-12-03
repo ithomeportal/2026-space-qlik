@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 import uuid
-from types import SimpleNamespace
 from typing import Annotated
 
 import pytest
@@ -234,16 +233,20 @@ def _mount_divisions(app, seen, gate, broken_division):
 
 
 def _text(t):
-    return SimpleNamespace(type="text", text=t)
+    return {"_text": t}
 
 
 def _tool(name, inp):
-    return SimpleNamespace(type="tool_use", id=f"tu_{uuid.uuid4().hex[:8]}", name=name, input=inp)
+    return {"id": f"call_{uuid.uuid4().hex[:8]}", "type": "function",
+            "function": {"name": name, "arguments": json.dumps(inp)}}
 
 
 def _resp(*blocks):
-    stop = "tool_use" if any(b.type == "tool_use" for b in blocks) else "end_turn"
-    return SimpleNamespace(content=list(blocks), stop_reason=stop, stop_details=None)
+    """An OpenAI chat-completions body, as the local vLLM returns it."""
+    text = "".join(b["_text"] for b in blocks if "_text" in b)
+    calls = [b for b in blocks if "function" in b]
+    message = {"role": "assistant", "content": text or None, "tool_calls": calls or None}
+    return {"choices": [{"message": message, "finish_reason": "tool_calls" if calls else "stop"}]}
 
 
 class _Script:
@@ -252,14 +255,15 @@ class _Script:
         self.calls: list[dict] = []
 
     async def __call__(self, **kwargs):
-        self.calls.append({**kwargs, "messages": list(kwargs["messages"])})
+        self.calls.append({**kwargs, "messages": list(kwargs["messages"]),
+                           "system": kwargs["messages"][0]["content"]})
         return self.responses.pop(0)
 
 
 @pytest.fixture(autouse=True)
 def configured(monkeypatch):
     monkeypatch.setattr(ai_chat_tools.settings, "PROXY_SHARED_SECRET", PROXY_SECRET, raising=False)
-    monkeypatch.setattr(ai_chat_tools.settings, "ANTHROPIC_API_KEY", "sk-ant-test", raising=False)
+    monkeypatch.setattr(ai_chat_tools.settings, "LOCAL_LLM_ANALYST_TOKEN", "analyst-test-token", raising=False)
     monkeypatch.setattr(ai_chat_tools.settings, "SPACE_AI_MODEL", "", raising=False)
     monkeypatch.setattr(ai_chat_daily_brief, "cst_today", lambda: __import__("datetime").date(2026, 10, 22))
     monkeypatch.setattr(ai_chat_tools, "cst_today", lambda: __import__("datetime").date(2026, 10, 22))
@@ -280,7 +284,9 @@ def _brief(identity, *, broken_team=None, broken_division=None, seen=None, mode=
         body["mode"] = mode
     resp = client.post("/api/custom/ai-chat/ask", json=body, headers=_auth(identity))
     assert resp.status_code == 200, resp.text
-    result = next(b for b in script.calls[1]["messages"][-1]["content"] if b.get("type") == "tool_result")
+    msg = next(m for m in reversed(script.calls[1]["messages"]) if m["role"] == "tool")
+    prefix = ai_chat_agent.TOOL_ERROR_PREFIX
+    result = {"is_error": msg["content"].startswith(prefix), "content": msg["content"].removeprefix(prefix)}
     return result, resp.json(), script
 
 

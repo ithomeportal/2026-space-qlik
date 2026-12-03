@@ -17,7 +17,6 @@ OpenAI-compatible endpoint works (--base-url / --model), so several candidates c
 
   python -m tools.eval_local_planner --provider openai \
       --base-url "$LOCAL_LLM_BASE_URL/analyst" --model mistral-small-24b   # token: LOCAL_LLM_TOKEN
-  python -m tools.eval_local_planner --provider anthropic --model claude-sonnet-5-5  # baseline
   python -m tools.eval_local_planner --list                                          # show the set
 
 Run from backend/. Never prints tokens. Results JSON to --out (default stdout summary).
@@ -127,27 +126,6 @@ async def _plan_openai(client: Any, model: str, system: str, question: str) -> d
     return None
 
 
-async def _plan_anthropic(client: Any, model: str, system: str, question: str) -> dict | None:
-    from app.services.ai_chat_tools import TOOL_DEFINITIONS
-
-    messages: list[dict] = [{"role": "user", "content": question}]
-    for _ in range(MAX_STEPS):
-        resp = await client.messages.create(model=model, max_tokens=2000, system=system,
-                                            messages=messages, tools=TOOL_DEFINITIONS)
-        uses = [b for b in resp.content if getattr(b, "type", None) == "tool_use"]
-        if not uses:
-            return None
-        messages.append({"role": "assistant", "content": resp.content})
-        results = []
-        for use in uses:
-            if use.name not in DISCOVERY:
-                return {"tool": use.name, "args": dict(use.input or {})}
-            results.append({"type": "tool_result", "tool_use_id": use.id,
-                            "content": _discovery_answer(use.name, dict(use.input or {}))})
-        messages.append({"role": "user", "content": results})
-    return None
-
-
 def _openai_client(base_url: str, timeout: float) -> Any:
     import httpx
 
@@ -169,14 +147,9 @@ async def run(args: argparse.Namespace) -> dict:
     if args.only:
         items = [i for i in items if i["id"] in set(args.only.split(","))]
     system = _system_prompt()
-    if args.provider == "openai":
-        client = _openai_client(args.base_url, args.timeout)
-        plan_fn = _plan_openai
-    else:
-        import anthropic
-
-        client = anthropic.AsyncAnthropic(timeout=args.timeout)
-        plan_fn = _plan_anthropic
+    # Local models only (owner policy: no external LLM for /BOT apps, fleet R71).
+    client = _openai_client(args.base_url, args.timeout)
+    plan_fn = _plan_openai
     results = []
     for item in items:
         try:
@@ -193,7 +166,7 @@ async def run(args: argparse.Namespace) -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    p.add_argument("--provider", choices=("openai", "anthropic"), default="openai")
+    p.add_argument("--provider", choices=("openai",), default="openai")
     p.add_argument("--base-url", default=os.environ.get("LOCAL_LLM_BASE_URL", ""))
     p.add_argument("--model", default="mistral-small-24b")
     p.add_argument("--timeout", type=float, default=120.0)

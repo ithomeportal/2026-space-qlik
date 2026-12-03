@@ -2472,7 +2472,7 @@ for _bonus_router in bonus_calculator.BONUS_ROUTERS:
 # Login-code issue/verify — replaces the frontend's direct Prisma access so
 # Vercel no longer needs DATABASE_URL (Aiven ip_filter remediation).
 app.include_router(auth_email.router, prefix="/api")
-# AI chat for the Teams bot (docs/SPEC-AI-CHAT.md). 503 until ANTHROPIC_API_KEY is set.
+# AI chat for the Teams bot (docs/SPEC-AI-CHAT.md). 503 until LOCAL_LLM_ANALYST_TOKEN is set (local model only).
 app.include_router(ai_chat.router, prefix="/api")
 # Floor-TV public displays (docs/SPEC-PUBLIC-DISPLAY.md). Proxy-secret only, fail-closed.
 app.include_router(public_display.router, prefix="/api")

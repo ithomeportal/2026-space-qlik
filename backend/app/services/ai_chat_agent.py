@@ -1,27 +1,32 @@
-"""AI chat — the Claude tool loop (official `anthropic` SDK, manual loop).
+"""AI chat — the UNLK Analyst tool loop on the LOCAL model (OpenAI-compatible, manual loop).
 
-Why a manual loop and not the SDK tool runner: the contract caps tool rounds at
-6 and then FORCES a final answer (`tool_choice: none` + a closing instruction);
-tool execution needs per-request state (the asking user's identity, which
-reports were used, their freshness). Both are simplest when we own the loop.
+Since 2026-12-03 (owner policy: no external LLM for any /BOT app — fleet R71) the model is
+Qwen3.8-27B-INT4 on the gpu box's card 1 (`vllm-analyst`), reached at
+https://llm.unilinkportal.com/analyst with its OWN bearer token (LOCAL_LLM_ANALYST_TOKEN).
+It passed the planner gate (tools/eval_local_planner.py: golden 95.8 %, hold-out 91.7 %).
+There is NO cloud fallback: if the box is down the route answers 502 and the bot says the
+analyst is unavailable.
 
-Model defaults (claude-api skill, 2026-10): `claude-sonnet-5-5`, the current
-Sonnet — adaptive thinking by default (it cannot be disabled; we never send
-`thinking`), `effort: medium` (multistep tool use), forced tool_choice is a 400
-on this model so the cutoff uses `{"type": "none"}`, and the server-side
-refusal fallback `fallbacks: "default"` (beta `server-side-fallback-2026-07-01`,
-Claude API only) is opted in for the models that accept it.
+Why a manual loop: the contract caps tool rounds at 6 and then FORCES a final answer
+(`tool_choice: "none"` + a closing instruction); tool execution needs per-request state
+(the asking user's identity, which reports were used, their freshness). A local model is
+slower than the old cloud one, so tool rounds also stop at TOOL_PHASE_DEADLINE_SECONDS and
+the final answer is forced early — the bot gives up at 115 s.
 
-`create_message` is the single seam to the network — tests monkeypatch it.
+`create_message` is the single seam to the network — tests monkeypatch it. It returns the
+OpenAI chat-completions JSON as a dict.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import re
+import time
 from typing import Any
 
-import anthropic
+import httpx
 
 from app.clock import cst_today
 from app.config import settings
@@ -29,22 +34,20 @@ from app.services.ai_chat_tools import TOOL_DEFINITIONS, ToolSession
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_MODEL = "claude-sonnet-5-5"
+DEFAULT_MODEL = "analyst"  # vLLM --served-model-name on the gpu box
+DEFAULT_BASE_URL = "https://llm.unilinkportal.com/analyst"
 MAX_TOOL_ROUNDS = 6
 # Bound the fan-out a single answer can cause on the report endpoints (and so
 # on the datalake) — the model, or an injected tool result, may ask for dozens.
 MAX_TOOLS_PER_ROUND = 4
 MAX_TOOLS_PER_QUESTION = 12
-MAX_TOKENS = 8000
-MAX_RETRIES = 1
-EFFORT = "medium"
+# The served context is 32k: prompt (~6k) + up to 12 tool results (≤ 6000 chars each) + answer.
+MAX_TOKENS = 1500
+TEMPERATURE = 0.0
 REQUEST_TIMEOUT_SECONDS = 60.0
-# Models that accept `fallbacks: "default"` on the Claude API. Anything else
-# (an older id set via SPACE_AI_MODEL) is sent without it rather than risk a 400.
-FALLBACK_MODELS = frozenset({"claude-sonnet-5-5", "claude-opus-5-5", "claude-opus-5", "claude-fable-5-1"})
-FALLBACK_BETA = "server-side-fallback-2026-07-01"
+# After this many seconds no new tool round starts; the final answer is forced (bot timeout 115 s).
+TOOL_PHASE_DEADLINE_SECONDS = 75.0
 
-REFUSAL_ANSWER = "I can't help with that request. Try rephrasing it as a question about a portal report."
 EMPTY_ANSWER = (
     "I couldn't finish an answer within my tool budget. Please narrow the question "
     "(one report, one team or one date range)."
@@ -53,6 +56,7 @@ FINAL_ROUND_NOTE = (
     "You have used all your tool calls. Do not request more tools. Answer now using only "
     "the tool results above, and say plainly what you could not check."
 )
+TOOL_ERROR_PREFIX = "ERROR: "
 
 SYSTEM_PROMPT = """You are UNLK Analyst, the analytics assistant of UNILINK Space (the company's \
 reporting portal). An employee is asking you a question in Microsoft Teams. You can read the \
@@ -201,26 +205,38 @@ are not in the snapshot)."""
 
 
 class ModelCallError(Exception):
-    """The Anthropic call failed; the route maps it to a generic 502."""
+    """The model call failed (box down, timeout, bad response); the route maps it to a 502."""
 
 
-_client: anthropic.AsyncAnthropic | None = None
-_client_key: str | None = None
+OPENAI_TOOLS: list[dict[str, Any]] = [
+    {"type": "function",
+     "function": {"name": d["name"], "description": d["description"], "parameters": d["input_schema"]}}
+    for d in TOOL_DEFINITIONS
+]
+
+_client: httpx.AsyncClient | None = None
+_client_key: tuple[str, str] | None = None
 
 
-def _get_client() -> anthropic.AsyncAnthropic:
+def _base_url() -> str:
+    return ((settings.LOCAL_LLM_ANALYST_URL or "").strip() or DEFAULT_BASE_URL).rstrip("/")
+
+
+def _get_client() -> httpx.AsyncClient:
     global _client, _client_key
-    key = settings.ANTHROPIC_API_KEY
+    key = (_base_url(), settings.LOCAL_LLM_ANALYST_TOKEN)
     if _client is None or _client_key != key:
-        _client = anthropic.AsyncAnthropic(api_key=key, timeout=REQUEST_TIMEOUT_SECONDS,
-                                         max_retries=MAX_RETRIES)
+        _client = httpx.AsyncClient(base_url=key[0], timeout=REQUEST_TIMEOUT_SECONDS,
+                                    headers={"Authorization": f"Bearer {key[1]}"})
         _client_key = key
     return _client
 
 
-async def create_message(**kwargs: Any) -> Any:
-    """The one network call. Beta namespace because `fallbacks` is a beta parameter."""
-    return await _get_client().beta.messages.create(**kwargs)
+async def create_message(**kwargs: Any) -> dict:
+    """The one network call: POST /v1/chat/completions on the analyst endpoint."""
+    resp = await _get_client().post("/v1/chat/completions", json=kwargs)
+    resp.raise_for_status()
+    return resp.json()
 
 
 def resolve_model() -> str:
@@ -242,106 +258,124 @@ def history_to_messages(history: list[dict], message: str) -> list[dict]:
     for item in [*history, {"role": "user", "content": message}]:
         role, text = item["role"], item["content"]
         if not turns and role != "user":
-            continue  # the API wants the first turn from the user
+            continue  # the conversation starts with the user
         if turns and turns[-1]["role"] == role:
-            turns[-1] = {"role": role, "content": [*turns[-1]["content"], {"type": "text", "text": text}]}
+            turns[-1] = {"role": role, "content": f"{turns[-1]['content']}\n\n{text}"}
         else:
-            turns.append({"role": role, "content": [{"type": "text", "text": text}]})
+            turns.append({"role": role, "content": text})
     return turns
 
 
-def _request_kwargs(model: str, messages: list[dict], tool_choice: dict,
+def _request_kwargs(model: str, messages: list[dict], tool_choice: str,
                     mode: str | None = None) -> dict[str, Any]:
-    kwargs: dict[str, Any] = {
+    return {
         "model": model,
-        "max_tokens": MAX_TOKENS,
-        "system": _system_prompt(mode),
-        "messages": messages,
-        "tools": TOOL_DEFINITIONS,
+        "messages": [{"role": "system", "content": _system_prompt(mode)}, *messages],
+        "tools": OPENAI_TOOLS,
         "tool_choice": tool_choice,
-        "output_config": {"effort": EFFORT},
-        # Top-level automatic prompt caching: tools + system + the growing
-        # history are re-sent up to 7 times per question.
-        "cache_control": {"type": "ephemeral"},
+        "max_tokens": MAX_TOKENS,
+        "temperature": TEMPERATURE,
     }
-    if model in FALLBACK_MODELS:
-        kwargs["betas"] = [FALLBACK_BETA]
-        kwargs["fallbacks"] = "default"
-    return kwargs
 
 
-async def _call(model: str, messages: list[dict], tool_choice: dict, mode: str | None = None) -> Any:
+async def _call(model: str, messages: list[dict], tool_choice: str, mode: str | None = None) -> dict:
     try:
-        return await create_message(**_request_kwargs(model, messages, tool_choice, mode))
-    except anthropic.APIStatusError as exc:
-        logger.error("ai-chat model call failed status=%s request_id=%s message=%s",
-                     exc.status_code, getattr(exc, "request_id", None), exc.message)
+        response = await create_message(**_request_kwargs(model, messages, tool_choice, mode))
+    except httpx.HTTPStatusError as exc:
+        logger.error("ai-chat model call failed status=%s", exc.response.status_code)
         raise ModelCallError from exc
-    except anthropic.APIConnectionError as exc:  # includes APITimeoutError
+    except httpx.HTTPError as exc:  # connect / timeout / protocol
         logger.error("ai-chat model call failed: %s", type(exc).__name__)
         raise ModelCallError from exc
-    except anthropic.AnthropicError as exc:
-        logger.error("ai-chat model call failed: %s", type(exc).__name__)
+    except ValueError as exc:  # body was not JSON
+        logger.error("ai-chat model returned a non-JSON body")
         raise ModelCallError from exc
+    try:
+        response["choices"][0]["message"]
+    except (KeyError, IndexError, TypeError) as exc:
+        logger.error("ai-chat model returned an unexpected body shape")
+        raise ModelCallError from exc
+    return response
 
 
-def _text_of(response: Any) -> str:
-    return "\n\n".join(
-        b.text for b in (response.content or []) if getattr(b, "type", None) == "text" and b.text
-    ).strip()
+_THINK = re.compile(r"<think>.*?</think>", re.DOTALL)
 
 
-def _refused(response: Any) -> bool:
-    if response.stop_reason != "refusal":
-        return False
-    details = getattr(response, "stop_details", None)
-    logger.warning("ai-chat model refused category=%s", getattr(details, "category", None))
-    return True
+def _message(response: dict) -> dict:
+    return response["choices"][0]["message"]
 
 
-async def _run_tools(session: ToolSession, tool_uses: list[Any], budget: int) -> list[dict]:
-    """Execute up to min(MAX_TOOLS_PER_ROUND, budget) calls; every tool_use still gets a result."""
-    allowed = tool_uses[: max(0, min(MAX_TOOLS_PER_ROUND, budget))]
-    outcomes = await asyncio.gather(*[session.execute(t.name, t.input) for t in allowed])
+def _text_of(response: dict) -> str:
+    text = _THINK.sub("", _message(response).get("content") or "").strip()
+    # a forced final answer must never leak raw tool-call markup to the user
+    return "" if "<tool_call>" in text else text
+
+
+def _tool_calls(response: dict) -> list[dict]:
+    return list(_message(response).get("tool_calls") or [])
+
+
+def _parse_args(call: dict) -> dict | None:
+    raw = (call.get("function") or {}).get("arguments") or "{}"
+    try:
+        args = json.loads(raw) if isinstance(raw, str) else raw
+    except json.JSONDecodeError:
+        return None
+    return args if isinstance(args, dict) else None
+
+
+async def _run_one(session: ToolSession, call: dict) -> tuple[str, bool]:
+    name = (call.get("function") or {}).get("name") or ""
+    args = _parse_args(call)
+    if args is None:
+        return "tool arguments were not a JSON object — call the tool again with valid JSON", True
+    outcome = await session.execute(name, args)
+    return outcome.content, outcome.is_error
+
+
+async def _run_tools(session: ToolSession, calls: list[dict], budget: int) -> list[dict]:
+    """Execute up to min(MAX_TOOLS_PER_ROUND, budget) calls; every tool call still gets a result."""
+    allowed = calls[: max(0, min(MAX_TOOLS_PER_ROUND, budget))]
+    outcomes = await asyncio.gather(*[_run_one(session, c) for c in allowed])
     results = [
-        {"type": "tool_result", "tool_use_id": t.id, "content": o.content, "is_error": o.is_error}
-        for t, o in zip(allowed, outcomes)
+        {"role": "tool", "tool_call_id": c.get("id", ""),
+         "content": (TOOL_ERROR_PREFIX if is_error else "") + content}
+        for c, (content, is_error) in zip(allowed, outcomes)
     ]
-    skipped = "tool call limit reached — answer with the results you already have"
-    results += [
-        {"type": "tool_result", "tool_use_id": t.id, "content": skipped, "is_error": True}
-        for t in tool_uses[len(allowed):]
-    ]
+    skipped = TOOL_ERROR_PREFIX + "tool call limit reached — answer with the results you already have"
+    results += [{"role": "tool", "tool_call_id": c.get("id", ""), "content": skipped}
+                for c in calls[len(allowed):]]
     return results
 
 
 async def run_conversation(*, message: str, history: list[dict], session: ToolSession,
                            mode: str | None = None) -> str:
-    """Up to MAX_TOOL_ROUNDS tool rounds, then a forced final answer. Returns markdown.
+    """Up to MAX_TOOL_ROUNDS tool rounds (or TOOL_PHASE_DEADLINE_SECONDS), then a forced final
+    answer. Returns markdown.
 
     ``mode`` (e.g. "daily_brief") appends that mode's block to the system prompt of
     EVERY call of the question, the forced final one included; budgets are unchanged."""
     model = resolve_model()
     messages = history_to_messages(history, message)
     budget = MAX_TOOLS_PER_QUESTION
+    started = time.monotonic()
     for round_no in range(1, MAX_TOOL_ROUNDS + 1):
-        response = await _call(model, messages, {"type": "auto"}, mode)
-        if _refused(response):
-            return REFUSAL_ANSWER
-        tool_uses = [b for b in (response.content or []) if getattr(b, "type", None) == "tool_use"]
-        if response.stop_reason != "tool_use" or not tool_uses:
+        response = await _call(model, messages, "auto", mode)
+        calls = _tool_calls(response)
+        if not calls:
             return _text_of(response) or EMPTY_ANSWER
-        results = await _run_tools(session, tool_uses, budget)
-        budget -= min(len(tool_uses), MAX_TOOLS_PER_ROUND, budget)
-        out_of_tools = round_no == MAX_TOOL_ROUNDS or budget <= 0
+        results = await _run_tools(session, calls, budget)
+        budget -= min(len(calls), MAX_TOOLS_PER_ROUND, budget)
+        late = time.monotonic() - started >= TOOL_PHASE_DEADLINE_SECONDS
+        out_of_tools = round_no == MAX_TOOL_ROUNDS or budget <= 0 or late
+        messages.append({"role": "assistant", "content": _message(response).get("content") or "",
+                         "tool_calls": calls})
+        messages.extend(results)
         if out_of_tools:
-            results.append({"type": "text", "text": FINAL_ROUND_NOTE})
-        messages.append({"role": "assistant", "content": response.content})
-        messages.append({"role": "user", "content": results})
-        if out_of_tools:
+            if late:
+                logger.info("ai-chat tool phase hit %ss after %s rounds", TOOL_PHASE_DEADLINE_SECONDS, round_no)
+            messages.append({"role": "user", "content": FINAL_ROUND_NOTE})
             break  # straight to the forced final answer — no more tool-enabled rounds
 
-    final = await _call(model, messages, {"type": "none"}, mode)
-    if _refused(final):
-        return REFUSAL_ANSWER
+    final = await _call(model, messages, "none", mode)
     return _text_of(final) or EMPTY_ANSWER

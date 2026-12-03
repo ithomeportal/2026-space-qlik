@@ -440,12 +440,13 @@ async def test_empty_assertion_header_never_falls_through_to_the_proxy_identity(
     assert exc.value.status_code == 401
 
 
-def test_anthropic_sdk_is_a_pinned_dependency():
+def test_no_external_llm_sdk_is_a_dependency():
+    """Owner policy 2026-12-03 (fleet R71): the analyst runs on the local GPU only."""
     from pathlib import Path
 
-    reqs = (Path(__file__).resolve().parents[1] / "requirements.txt").read_text().splitlines()
-    pins = [r for r in reqs if r.startswith("anthropic")]
-    assert pins and pins[0].startswith("anthropic=="), "pin the SDK like every other dependency"
+    reqs = (Path(__file__).resolve().parents[1] / "requirements.txt").read_text().lower().splitlines()
+    for sdk in ("anthropic", "openai", "google-generativeai", "google-genai", "mistralai", "cohere"):
+        assert not [r for r in reqs if r.split("==")[0].strip() == sdk], f"{sdk} must not be a dependency"
 
 
 @pytest.mark.asyncio

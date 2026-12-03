@@ -122,11 +122,14 @@ class Settings(BaseSettings):
     APP_BASE_URL: str = "https://space.unilinkportal.com"
 
     # --- AI chat (POST /api/custom/ai-chat/ask, docs/SPEC-AI-CHAT.md) ---
-    # Anthropic API key. OPTIONAL: while empty the route answers 503
+    # LOCAL model only (owner policy 2026-12-03: no external LLM for /BOT apps, fleet R71).
+    # Bearer token of the gpu box's /analyst route (Qwen3.8 on card 1) — its OWN token, not
+    # the shared LOCAL_LLM_TOKEN. OPTIONAL: while empty the route answers 503
     # {"detail":"ai chat not configured"}; nothing else in the app reads it.
-    ANTHROPIC_API_KEY: str = ""
-    # Model id override. Empty = the code default (ai_chat_agent.DEFAULT_MODEL,
-    # the current Sonnet). Must be a Claude 4.6+ model (adaptive thinking/effort).
+    LOCAL_LLM_ANALYST_TOKEN: str = ""
+    # Base URL override. Empty = https://llm.unilinkportal.com/analyst (ai_chat_agent.DEFAULT_BASE_URL).
+    LOCAL_LLM_ANALYST_URL: str = ""
+    # Served model name override. Empty = "analyst" (vLLM --served-model-name).
     SPACE_AI_MODEL: str = ""
     # HS256 secret shared ONLY with the teams-chat-ai bot (≥ 32 bytes). Verifies
     # `X-Bot-Assertion` on the ask route. ⚠ FAILS CLOSED: unset/short ⇒ every

@@ -8,7 +8,7 @@ tools that execute IN-PROCESS as the asking user (`app.services.ai_chat_tools`),
 so every number comes from a report the user can already open.
 
 Errors: 401/403 auth (bot_identity), 422 validation, 429 throttle,
-503 {"detail":"ai chat not configured"} without ANTHROPIC_API_KEY,
+503 {"detail":"ai chat not configured"} without LOCAL_LLM_ANALYST_TOKEN,
 502 {"detail":"ai model call failed"} when the model call fails (detail logged).
 Design + lessons: docs/SPEC-AI-CHAT.md.
 """
@@ -74,7 +74,7 @@ async def ask(
     request: Request,
     user: dict = Depends(require_ai_chat_user),
 ) -> AskResponse:
-    if not settings.ANTHROPIC_API_KEY:
+    if not settings.LOCAL_LLM_ANALYST_TOKEN:
         raise HTTPException(status_code=503, detail="ai chat not configured")
 
     pool = get_pool(request)

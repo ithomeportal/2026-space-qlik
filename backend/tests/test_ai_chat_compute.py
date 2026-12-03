@@ -15,7 +15,6 @@ from __future__ import annotations
 import json
 import uuid
 from decimal import Decimal
-from types import SimpleNamespace
 
 import pytest
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -182,12 +181,16 @@ def _app(seen):
 
 
 def _tool(name, inp):
-    return SimpleNamespace(type="tool_use", id=f"tu_{uuid.uuid4().hex[:8]}", name=name, input=inp)
+    return {"id": f"call_{uuid.uuid4().hex[:8]}", "type": "function",
+            "function": {"name": name, "arguments": json.dumps(inp)}}
 
 
 def _resp(*blocks):
-    stop = "tool_use" if any(b.type == "tool_use" for b in blocks) else "end_turn"
-    return SimpleNamespace(content=list(blocks), stop_reason=stop, stop_details=None)
+    """An OpenAI chat-completions body, as the local vLLM returns it."""
+    text = "".join(b["_text"] for b in blocks if "_text" in b)
+    calls = [b for b in blocks if "function" in b]
+    message = {"role": "assistant", "content": text or None, "tool_calls": calls or None}
+    return {"choices": [{"message": message, "finish_reason": "tool_calls" if calls else "stop"}]}
 
 
 class _Script:
@@ -203,7 +206,7 @@ class _Script:
 @pytest.fixture(autouse=True)
 def configured(monkeypatch):
     monkeypatch.setattr(ai_chat_tools.settings, "PROXY_SHARED_SECRET", PROXY, raising=False)
-    monkeypatch.setattr(ai_chat_tools.settings, "ANTHROPIC_API_KEY", "sk-ant-test", raising=False)
+    monkeypatch.setattr(ai_chat_tools.settings, "LOCAL_LLM_ANALYST_TOKEN", "analyst-test-token", raising=False)
     monkeypatch.setattr(ai_chat_tools.settings, "SPACE_AI_MODEL", "", raising=False)
     bot_assertion.reset_state()
     ai_chat_tools.invalidate_route_cache()
@@ -212,13 +215,14 @@ def configured(monkeypatch):
 
 def _run(monkeypatch, tool_input, seen):
     script = _Script(_resp(_tool("compute", tool_input)),
-                     _resp(SimpleNamespace(type="text", text="done")))
+                     _resp({"_text": "done"}))
     monkeypatch.setattr(ai_chat_agent, "create_message", script)
     client = TestClient(_app(seen))
     resp = client.post("/api/custom/ai-chat/ask", json={"message": "PCA total?"}, headers=AUTH)
     assert resp.status_code == 200, resp.text
-    last = script.calls[1]["messages"][-1]["content"]
-    (result,) = [b for b in last if isinstance(b, dict) and b.get("type") == "tool_result"]
+    (msg,) = [m for m in script.calls[1]["messages"] if m["role"] == "tool"]
+    prefix = ai_chat_agent.TOOL_ERROR_PREFIX
+    result = {"is_error": msg["content"].startswith(prefix), "content": msg["content"].removeprefix(prefix)}
     return resp.json(), result
 
 

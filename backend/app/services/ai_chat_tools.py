@@ -221,7 +221,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                     "type": "object",
                     "description": (
                         "Optional filters, named exactly as list_report_sections shows for this "
-                        "section. Common ones: range (today|wtd|mtd|qtd|ytd), start_date / end_date "
+                        "section. Common ones: range (today|yesterday|wtd|last_week|mtd|last_month|qtd|ytd), start_date / end_date "
                         "(YYYY-MM-DD), customer, limit (1-500). Period comparisons use p1_* / p2_*."
                     ),
                     "additionalProperties": {
@@ -373,9 +373,52 @@ def _clean_params(params: Any, spec: RouteSpec, prefix: str, where: str) -> dict
     return clean
 
 
+# Presets every report router understands. Anything else (wtd, qtd, today …) is NOT shared:
+# most routers silently fall back to the WHOLE YEAR on an unknown preset (2026-12-03: "negative
+# loads this week" answered with YTD totals), so those become range=custom + explicit dates.
+UNIVERSAL_RANGES = frozenset({"mtd", "ytd", "custom"})
+
+
+def _preset_window(preset: str, today: date) -> tuple[date, date] | None:
+    """[start, end] (inclusive) of a range preset; weeks start Monday. None = not a preset."""
+    if preset == "today":
+        return today, today
+    if preset == "yesterday":
+        return today - timedelta(days=1), today - timedelta(days=1)
+    week_start = today - timedelta(days=today.weekday())
+    if preset == "wtd":
+        return week_start, today
+    if preset == "last_week":
+        return week_start - timedelta(days=7), week_start - timedelta(days=1)
+    if preset == "qtd":
+        return today.replace(month=3 * ((today.month - 1) // 3) + 1, day=1), today
+    if preset == "last_month":
+        last = today.replace(day=1) - timedelta(days=1)
+        return last.replace(day=1), last
+    return None
+
+
+def _expand_presets(clean: dict[str, Any], spec: RouteSpec) -> dict[str, Any]:
+    """range=<non-universal preset> → range=custom + start/end dates, per period, when the
+    route takes dates and the caller gave none."""
+    out = dict(clean)
+    for period in ("", "p1_", "p2_"):
+        range_key, start_key, end_key = (f"{period}{k}" for k in ("range", "start_date", "end_date"))
+        given = clean.get(range_key)
+        if (not isinstance(given, str) or given in UNIVERSAL_RANGES or start_key in clean
+                or end_key in clean or not {start_key, end_key} <= set(spec.params)):
+            continue
+        window = _preset_window(given, cst_today())
+        if window is not None:
+            out[range_key] = "custom"
+            out[start_key], out[end_key] = window[0].isoformat(), window[1].isoformat()
+    return out
+
+
 def _with_custom_ranges(clean: dict[str, Any], spec: RouteSpec) -> dict[str, Any]:
     """Dates count only under ``range=custom`` on nearly every report (any other range,
     or the default ``mtd``, silently wins). Fill it in, per period (``p1_``/``p2_``)."""
+    clean = _expand_presets(clean, spec)
     filled = dict(clean)
     for period in ("", "p1_", "p2_"):
         range_key = f"{period}range"
