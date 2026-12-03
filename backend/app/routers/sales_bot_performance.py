@@ -18,8 +18,9 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Awaitable, Callable
 from datetime import date
-from typing import Any, Awaitable, Callable
+from typing import Any
 
 import asyncpg
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -191,13 +192,18 @@ def _window_out(w: core.Window) -> dict[str, Any]:
 
 # Query params shared by every section. `rep`/`division`/`in_pipedrive` are closed
 # sets; the free-text ones are only ever compared in Python, never sent to SQL.
+# 🛑 ONE Query() object per PARAMETER NAME. FastAPI writes the first parameter's alias onto
+#    the object, so two parameters sharing one read the same query-string key: `industry`
+#    and `state` once shared one object — an Industry filter set State too (every count 0)
+#    and the State filter was silently ignored (request 2026-12-03).
 RANGE_Q = Query(core.DEFAULT_RANGE, pattern="^(today|week|month|all|custom)$")
 START_Q = Query(None)
 END_Q = Query(None)
 SEARCH_Q = Query("", max_length=core.MAX_SEARCH)
 DIVISION_Q = Query("", pattern="^(|CORP|DFW)$")
 REP_Q = Query("", pattern="^(|" + "|".join(core.REP_KEYS) + ")$")
-TEXT_Q = Query("", max_length=100)
+INDUSTRY_Q = Query("", max_length=100)
+STATE_Q = Query("", max_length=100)
 PIPEDRIVE_Q = Query("", pattern="^(|yes|no)$")
 
 
@@ -210,22 +216,23 @@ async def summary(
     search: str = SEARCH_Q,
     division: str = DIVISION_Q,
     rep: str = REP_Q,
-    industry: str = TEXT_Q,
-    state: str = TEXT_Q,
+    industry: str = INDUSTRY_Q,
+    state: str = STATE_Q,
     in_pipedrive: str = PIPEDRIVE_Q,
     _user: dict = _ACCESS,
 ) -> dict[str, Any]:
-    """Cards, progress by industry, performance by sales exec, and the bot's status."""
+    """Cards (incl. Companies Sourced), progress by industry, performance by sales exec, and the bot's status."""
     pool = get_sales_agent_pool(request)
     w = _window(range, start, end)
     f = _filters(search, division, rep, industry, state, in_pipedrive)
     rows = await _company_rows(pool, w)
     contacted = [r for r in core.contacted_rows(rows) if core.matches(r, f)]
+    sourced = [r for r in core.sourced_rows(rows, w) if core.matches(r, f)]
     return {
         "success": True,
         "data": {
             "window": _window_out(w),
-            "cards": core.summary(contacted),
+            "cards": {"sourced": len(sourced), **core.summary(contacted)},
             "industry": core.by_industry(contacted),
             "by_exec": core.by_exec(contacted, f),
             "status": await _status_soft(pool),
@@ -242,8 +249,8 @@ async def companies(
     search: str = SEARCH_Q,
     division: str = DIVISION_Q,
     rep: str = REP_Q,
-    industry: str = TEXT_Q,
-    state: str = TEXT_Q,
+    industry: str = INDUSTRY_Q,
+    state: str = STATE_Q,
     in_pipedrive: str = PIPEDRIVE_Q,
     scope: str = Query("contacted", pattern="^(contacted|sourced)$"),
     _user: dict = _ACCESS,
@@ -256,7 +263,7 @@ async def companies(
     if scope == "contacted":
         picked = core.contacted_rows(rows)
     else:
-        picked = [r for r in rows if w.key == "all" or core.in_window(r["sourced_on"], w)]
+        picked = core.sourced_rows(rows, w)
     out = [core.company_out(r) for r in picked if core.matches(r, f)]
     out.sort(key=lambda r: (r["salesperson"], str(r["company"] or "").lower()))
     return {"success": True, "data": out, "meta": {"total": len(out), "scope": scope, "window": _window_out(w)}}
@@ -268,8 +275,8 @@ async def action_needed(
     search: str = SEARCH_Q,
     division: str = DIVISION_Q,
     rep: str = REP_Q,
-    industry: str = TEXT_Q,
-    state: str = TEXT_Q,
+    industry: str = INDUSTRY_Q,
+    state: str = STATE_Q,
     _user: dict = _ACCESS,
 ) -> dict[str, Any]:
     """Replies still waiting on us — any date (an open item stays open), other filters apply."""

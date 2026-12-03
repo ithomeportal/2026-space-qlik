@@ -7,6 +7,8 @@ the window, the filter bar, the Pipedrive stage bucket, and every aggregate.
 
 Definitions (owner PDF notes, page 2-3):
 
+* **Companies sourced** — companies the bot sourced in the window (``sourced_on``),
+  emailed or not (request 2026-12-03; the console's "Companies sourced" card).
 * **Companies contacted** — distinct companies with ≥1 SENT email in the window.
 * **Emails sent** — SENT emails in the window, at those companies.
 * **Companies in Pipedrive** ("Active") — a contacted company whose agent deal is
@@ -28,9 +30,10 @@ different ids, and live names are 'On HOLD' / 'New LEAD'.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
-from typing import Any, Iterable, Mapping, Sequence
+from datetime import date, datetime, timedelta, timezone
+from typing import Any
 
 # ── Roster ───────────────────────────────────────────────────────────────────
 # Rep keys are the agent's (`companies.assigned_rep`, domain/reps.ts). Division
@@ -222,6 +225,12 @@ def contacted_rows(rows: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]
     return [r for r in rows if int(r.get("emails") or 0) > 0]
 
 
+def sourced_rows(rows: Sequence[Mapping[str, Any]], w: Window) -> list[Mapping[str, Any]]:
+    """Companies the bot SOURCED in the window, emailed or not — the Companies Sourced card
+    and the Companies tab's "All sourced" list (request 2026-12-03, like the console's card)."""
+    return [r for r in rows if w.key == "all" or in_window(r.get("sourced_on"), w)]
+
+
 def summary(contacted: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     t = _tally(contacted)
     return {k: t[k] for k in ("contacted", "active", "emails", "engaged", "engaged_pct", "reply_rate", "dm", "dm_rate")}
@@ -306,6 +315,7 @@ def company_out(r: Mapping[str, Any]) -> dict[str, Any]:
 # rep clicks "Mark done" after answering) AND the rep has not moved the deal on
 # from On Hold. A deal at New Lead or beyond means the rep is already on it.
 WAITING_BUCKETS = frozenset({"onhold", OTHER})
+_LAST = datetime.max.replace(tzinfo=timezone.utc)
 
 
 def action_needed(events: Sequence[Mapping[str, Any]], f: Filters) -> list[dict[str, Any]]:
@@ -340,7 +350,8 @@ def action_needed(events: Sequence[Mapping[str, Any]], f: Filters) -> list[dict[
                 g["waiting_since"] = received
             if received and (g["last_reply"] is None or received > g["last_reply"]):
                 g["last_reply"] = received
-    rows = sorted(groups.values(), key=lambda g: g["waiting_since"] or datetime.max)
+    # received_at is tz-aware; a naive datetime.max would raise TypeError on a missing one.
+    rows = sorted(groups.values(), key=lambda g: g["waiting_since"] or _LAST)
     for g in rows:
         for k in ("waiting_since", "last_reply"):
             v = g[k]

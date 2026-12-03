@@ -90,7 +90,7 @@ def test_sql_window_bounds_are_chicago_midnight():
 
 
 def test_no_message_body_or_suppression_is_read():
-    sql = " ".join((sbp.COMPANIES_SQL, sbp.ACTION_SQL, sbp.STATUS_SQL, sbp.RUNS_SQL, sbp.OPTIONS_SQL)).lower()
+    sql = f"{sbp.COMPANIES_SQL} {sbp.ACTION_SQL} {sbp.STATUS_SQL} {sbp.RUNS_SQL} {sbp.OPTIONS_SQL}".lower()
     for banned in ("body", "subject", "suppression", "first_name", "phones"):
         assert banned not in sql
 
@@ -155,7 +155,7 @@ def test_filters():
         _co(1, rep="eduardo", industry="Automotive", state="Michigan", name="ADAC"),
         _co(2, rep="iris", industry="Food & Beverage", state="Texas", deal=None),
     ])
-    pick = lambda f: [r["id"] for r in rows if core.matches(r, f)]  # noqa: E731
+    pick = lambda f: [r["id"] for r in rows if core.matches(r, f)]
     assert pick(core.Filters()) == [1, 2]
     assert pick(core.Filters(division="CORP")) == [1]
     assert pick(core.Filters(rep="iris")) == [2]
@@ -228,7 +228,7 @@ def _req(pool=None):
     return types.SimpleNamespace(app=types.SimpleNamespace(state=types.SimpleNamespace(sales_agent_pool=pool)))
 
 
-COMMON = dict(range="all", start=None, end=None, search="", division="", rep="", industry="", state="", in_pipedrive="", _user={})
+COMMON = {"range": "all", "start": None, "end": None, "search": "", "division": "", "rep": "", "industry": "", "state": "", "in_pipedrive": "", "_user": {}}
 
 
 def test_cards_equal_the_companies_tab_rows():
@@ -320,6 +320,94 @@ class _StatusFails(_Pool):
         return await super().fetch(sql, *params)
 
 
+def test_action_needed_sorts_a_missing_timestamp_last():
+    aware = datetime(2026, 12, 1, 15, tzinfo=timezone.utc)
+    base = {"rep": "iris", "assigned_rep": "iris", "deal_id": 1, "deal_status": "open",
+            "pipeline_name": "AUTOBOT", "stage_name": "On HOLD", "industry": "Automotive", "state": "Texas"}
+    events = [{**base, "company_id": 1, "name": "A", "email": "a@a.com", "received_at": None},
+              {**base, "company_id": 2, "name": "B", "email": "b@b.com", "received_at": aware}]
+    assert [r["company"] for r in core.action_needed(events, core.Filters())] == ["B", "A"]
+
+
 def test_status_failure_never_blanks_the_data():
     out = asyncio.run(sbp.summary(_req(_StatusFails(companies=[_co(1)])), **COMMON))["data"]
     assert out["status"] is None and out["cards"]["contacted"] == 1
+
+
+# ------------------------------------------------------------------ HTTP layer (request 2026-12-03)
+# 🛑 One `Query()` object shared by two parameters: FastAPI writes the first parameter's alias
+#    onto it, so the second reads the FIRST's query string. `industry` and `state` shared
+#    TEXT_Q — an Industry filter set State too (every count 0) and a State filter was ignored.
+#    Calling the endpoint functions directly (above) cannot see it; only a real request can.
+def _client(companies):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    app = FastAPI()
+    app.include_router(sbp.router, prefix="/api")
+    app.state.sales_agent_pool = _Pool(companies=companies)
+    app.dependency_overrides[sbp._ACCESS.dependency] = lambda: {}  # noqa: PIE807 — FastAPI inspects the callable; `dict` has no signature
+    return TestClient(app)
+
+
+_HTTP_ROWS = [
+    _co(1, industry="Automotive", state="Texas"),
+    _co(2, industry="Automotive", state="Ohio"),
+    _co(3, industry="Food & Beverage", state="Texas"),
+    _co(4, industry="Consumer Goods & Retail", state="Ohio", rep="miguel"),
+]
+
+
+@pytest.mark.parametrize(
+    ("query", "want"),
+    [
+        ("", 4),
+        ("industry=Automotive", 2),
+        ("state=Texas", 2),
+        ("industry=Automotive&state=Ohio", 1),
+        ("industry=Consumer%20Goods%20%26%20Retail", 1),
+        ("rep=miguel&state=Texas", 0),
+    ],
+)
+def test_industry_and_state_filters_reach_the_right_parameter(query, want):
+    c = _client(_HTTP_ROWS)
+    base = "/api/custom/sales-bot-performance"
+    s = c.get(f"{base}/summary?{query}")
+    assert s.status_code == 200, s.text
+    assert s.json()["data"]["cards"]["contacted"] == want
+    sbp._cache.clear()
+    assert c.get(f"{base}/companies?{query}").json()["meta"]["total"] == want
+
+
+def test_no_query_object_is_shared_between_parameters():
+    from fastapi.params import Query as QueryParam
+
+    for fn in (sbp.summary, sbp.companies, sbp.action_needed):
+        defaults = [p.default for p in inspect.signature(fn).parameters.values() if isinstance(p.default, QueryParam)]
+        assert len(defaults) == len({id(d) for d in defaults}), fn.__name__
+
+
+# ------------------------------------------------------------------ Companies Sourced card (2026-12-03)
+def test_sourced_card_equals_the_all_sourced_list():
+    pool = _Pool(companies=[
+        _co(1), _co(2, rep="eduardo", stage="New LEAD"),
+        _co(3, emails=0),                                 # sourced, never emailed
+        _co(4, emails=0, sourced=date(2026, 10, 1)),      # sourced long ago
+        _co(5, industry="Food & Beverage", emails=0),
+    ])
+    req = _req(pool)
+    cases = (
+        {}, {"industry": "Automotive"}, {"rep": "eduardo"}, {"in_pipedrive": "no"},
+        {"range": "custom", "start": date(2026, 11, 23), "end": date(2026, 11, 29)},
+    )
+    for f in cases:
+        sbp._cache.clear()
+        args = {**COMMON, **f}
+        s = asyncio.run(sbp.summary(req, **args))["data"]
+        c = asyncio.run(sbp.companies(req, scope="sourced", **args))
+        assert s["cards"]["sourced"] == c["meta"]["total"], f
+    sbp._cache.clear()
+    week = {**COMMON, "range": "custom", "start": date(2026, 11, 23), "end": date(2026, 11, 29)}
+    assert asyncio.run(sbp.summary(req, **week))["data"]["cards"]["sourced"] == 4
+    sbp._cache.clear()
+    assert asyncio.run(sbp.summary(req, **COMMON))["data"]["cards"]["sourced"] == 5

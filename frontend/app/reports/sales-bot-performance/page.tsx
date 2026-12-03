@@ -6,7 +6,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { ArrowLeft, Bot, Loader2 } from "lucide-react"
 import { ReportGuard } from "@/components/ReportGuard"
 import { FavoriteToggle } from "@/components/FavoriteToggle"
-import { DEFAULT_FILTERS, RANGES, useSummary, type Filters, type RangeKey } from "@/lib/sales-bot-performance-api"
+import { DEFAULT_FILTERS, RANGES, useSummary, type Filters, type RangeKey, type Scope } from "@/lib/sales-bot-performance-api"
 import { CompaniesPanel } from "./CompaniesPanel"
 import { ExecPanel } from "./ExecPanel"
 import { FilterBar } from "./FilterBar"
@@ -54,6 +54,7 @@ function SalesBotContent() {
   const filters = useMemo(() => readFilters(new URLSearchParams(params.toString())), [params])
   const tabParam = params.get("tab")
   const tab: TabKey = TABS.some((t) => t.k === tabParam) ? (tabParam as TabKey) : "overview"
+  const scope: Scope = params.get("scope") === "sourced" ? "sourced" : "contacted"
   const { data, error, isLoading, isFetching } = useSummary(filters)
   const summary = data?.data
 
@@ -69,6 +70,7 @@ function SalesBotContent() {
     (f: Filters) => {
       const next = new URLSearchParams()
       if (tab !== "overview") next.set("tab", tab)
+      if (tab === "companies" && scope === "sourced") next.set("scope", scope)
       if (f.range !== DEFAULT_FILTERS.range) next.set("range", f.range)
       for (const [key, urlKey] of Object.entries(URL_KEYS) as [Exclude<keyof Filters, "range">, string][]) {
         const v = f[key].trim()
@@ -77,13 +79,16 @@ function SalesBotContent() {
       }
       replaceUrl(next)
     },
-    [replaceUrl, tab],
+    [replaceUrl, tab, scope],
   )
 
-  const setTab = (k: TabKey) => {
+  const setTab = (k: TabKey, nextScope?: Scope) => {
     const next = new URLSearchParams(params.toString())
     if (k === "overview") next.delete("tab")
     else next.set("tab", k)
+    const sc = nextScope ?? (k === "companies" ? scope : "contacted")
+    if (k === "companies" && sc === "sourced") next.set("scope", sc)
+    else next.delete("scope")
     replaceUrl(next)
   }
 
@@ -107,7 +112,12 @@ function SalesBotContent() {
       <FilterBar value={filters} options={summary?.status?.options} onChange={setFilters} />
       <div className="mx-auto w-full max-w-[1600px] space-y-4 px-6 py-4">
         <AsOf status={summary?.status} loaded={Boolean(summary)} />
-        {error ? <ErrorBox error={error} /> : <KpiCards cards={summary?.cards} loading={isFetching} />}
+        {error ? <ErrorBox error={error} /> : <KpiCards
+            cards={summary?.cards}
+            loading={isFetching}
+            range={filters.range}
+            onOpenSourced={() => setTab("companies", "sourced")}
+          />}
         <div className="flex flex-wrap gap-3">
           {TABS.map((t) => (
             <button
@@ -140,7 +150,9 @@ function SalesBotContent() {
             <ExecPanel data={summary.by_exec} />
           </div>
         ))}
-        {tab === "companies" && <CompaniesPanel filters={filters} />}
+        {tab === "companies" && (
+          <CompaniesPanel filters={filters} scope={scope} setScope={(sc) => setTab("companies", sc)} />
+        )}
       </div>
     </div>
   )

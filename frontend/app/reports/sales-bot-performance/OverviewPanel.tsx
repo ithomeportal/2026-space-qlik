@@ -16,12 +16,13 @@ import { ErrorBox, Loading, Panel, TD, TH } from "./ui"
 // Won / Lost carry the PDF's green / red headers.
 const STAGE_TH: Record<string, string> = { won: "bg-[#16A34A]", lost: "bg-[#DC2626]" }
 
+// Request 2026-12-03: the % sits UNDER its number — side by side ("2 2.0%") read as one figure.
 function StageCell({ n, pct }: { n: number; pct: number | null }) {
   if (!n) return <span className="text-[#9CA3AF]">0</span>
   return (
-    <span>
+    <span className="inline-flex flex-col items-center leading-tight">
       <span className="font-semibold">{fmtInt(n)}</span>
-      {pct != null && <span className="ml-1 text-[10px] text-[#6B7280]">{pct.toFixed(1)}%</span>}
+      {pct != null && <span className="text-[10px] text-[#6B7280]">{pct.toFixed(1)}%</span>}
     </span>
   )
 }

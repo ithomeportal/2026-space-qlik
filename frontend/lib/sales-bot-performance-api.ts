@@ -34,6 +34,15 @@ export const DEFAULT_FILTERS: Filters = {
   inPipedrive: "",
 }
 
+/** "Companies Sourced This Week" — the card title follows the window (request 2026-12-03). */
+export const RANGE_PHRASE: Record<RangeKey, string> = {
+  today: "Today",
+  week: "This Week",
+  month: "This Month",
+  all: "All Time",
+  custom: "in Range",
+}
+
 export const RANGES: readonly { k: RangeKey; label: string }[] = [
   { k: "today", label: "Today" },
   { k: "week", label: "This week" },
@@ -55,6 +64,8 @@ export const STAGES = [
 export type StageKey = (typeof STAGES)[number]["k"]
 
 export interface Cards {
+  /** Companies the bot sourced in the window, emailed or not (request 2026-12-03). */
+  sourced: number
   contacted: number
   active: number
   emails: number

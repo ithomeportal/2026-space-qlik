@@ -20,8 +20,12 @@ const SCOPES: { k: Scope; label: string; hint: string }[] = [
   { k: "sourced", label: "All sourced", hint: "sourced by the bot in the period, emailed or not" },
 ]
 
-export function CompaniesPanel({ filters }: { filters: Filters }) {
-  const [scope, setScope] = useState<Scope>("contacted")
+/** `scope` lives in the URL (`&scope=sourced`) so the Companies Sourced card can open it. */
+export function CompaniesPanel({ filters, scope, setScope }: {
+  filters: Filters
+  scope: Scope
+  setScope: (s: Scope) => void
+}) {
   const [shown, setShown] = useState(PAGE)
   const { data, error, isLoading, isFetching } = useCompanies(filters, scope)
   const key = filtersQuery(filters)
