@@ -1,0 +1,31 @@
+{
+  "_about": "Hold-out set for the planner gate (2026-12-03). Written AFTER the golden set had been used to tune the routing hints in SYSTEM_PROMPT, in new wordings, plus items on areas the hints did not touch (regression check). Report it next to the golden set; never tune the prompt to it. Same format and scoring as planner_golden.json (first data call; '*' = any non-empty value).",
+  "items": [
+    {"id": "h-sum-prefix", "q": "What is the total operational profit of all customers whose name starts with HOME DEPOT last month?",
+     "accept": [{"tool": "compute", "args": {"report_key": "ceo-executive", "section": "customers"}}]},
+    {"id": "h-count-loads", "q": "How many customers moved fewer than 10 loads this year?",
+     "accept": [{"tool": "compute", "args": {"report_key": "ceo-executive", "section": "customers"}}]},
+    {"id": "h-avg-dfw", "q": "What is the average profit per customer in DFW this month?",
+     "accept": [{"tool": "compute", "args": {"report_key": "ceo-executive", "section": "customers", "params": {"division": "DFW"}}}]},
+    {"id": "h-loss-dfw-yesterday", "q": "How many loss loads did DFW have yesterday and how much did they cost us?",
+     "accept": [{"tool": "get_report_section", "args": {"report_key": "ceo-executive", "section": "risk", "params": {"division": "DFW", "start_date": "*", "end_date": "*"}}}]},
+    {"id": "h-loss-es", "q": "¿Cuántas cargas negativas tuvimos este mes y cuánto perdimos?",
+     "accept": [{"tool": "get_report_section", "args": {"report_key": "ceo-executive", "section": "risk"}}]},
+    {"id": "h-spot-contract-corp", "q": "Compare contract and spot profit for CORP this year",
+     "accept": [{"tool": "get_report_section", "args": {"report_key": "ceo-executive", "section": "overview", "params": {"load_type": "contract"}}},
+                {"tool": "get_report_section", "args": {"report_key": "ceo-executive", "section": "overview", "params": {"load_type": "spot"}}}]},
+    {"id": "h-spot-contract-es", "q": "¿Cuánto ganamos con cargas spot contra contrato en DFW este mes?",
+     "accept": [{"tool": "get_report_section", "args": {"report_key": "ceo-executive", "section": "overview", "params": {"load_type": "spot"}}},
+                {"tool": "get_report_section", "args": {"report_key": "ceo-executive", "section": "overview", "params": {"load_type": "contract"}}}]},
+    {"id": "h-cash-due", "q": "What have we collected this week and what is still due?",
+     "accept": [{"tool": "get_report_section", "args": {"report_key": "collections-settlement-forecast", "section": "this-week"}}]},
+    {"id": "h-pca-dfw-quarter", "q": "PCA profit last quarter, DFW only",
+     "accept": [{"tool": "get_report_section", "args": {"report_key": "ceo-executive", "section": "customer-groups", "params": {"group": "PCA", "division": "DFW"}}}]},
+    {"id": "h-team-day", "q": "How is TEAM2 doing today?",
+     "accept": [{"tool": "daily_brief", "args": {}}]},
+    {"id": "h-revenue-trend", "q": "Show me the monthly revenue trend for the past 12 months",
+     "accept": [{"tool": "get_report_section", "args": {"report_key": "ceo-executive", "section": "trends"}}]},
+    {"id": "h-corp-last-week", "q": "What was CORP's operational profit last week?",
+     "accept": [{"tool": "get_report_section", "args": {"report_key": "ceo-executive", "section": "overview", "params": {"division": "CORP", "start_date": "*", "end_date": "*"}}}]}
+  ]
+}

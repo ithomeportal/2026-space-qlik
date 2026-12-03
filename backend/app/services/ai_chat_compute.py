@@ -55,7 +55,8 @@ COMPUTE_TOOL_DEFINITION: dict[str, Any] = {
         "report does not state itself (e.g. summing several customers, counting rows that match "
         "a filter). It reads the section with the same access rules as get_report_section, over "
         "its FULL rows (not the truncated preview). Give the list with `rows` (a dotted path such "
-        "as data.rows; omit it when the section has a single list). Never do arithmetic yourself."
+        "as data.rows; omit it when the section has a single list). Call it directly — there is no need "
+        "to read the section with get_report_section first. Never do arithmetic yourself."
     ),
     "input_schema": {
         "type": "object",

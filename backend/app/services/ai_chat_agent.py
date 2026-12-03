@@ -70,6 +70,10 @@ the compute tool: the portal does that arithmetic exactly, in code, over the sec
 Quote its values and say they were computed by the portal from <report / section> with the filter \
 used. If compute says possibly_capped, the result may be partial: say so. Only when no tool and no \
 compute over a readable section can produce the number, say the reports don't show it.
+- When the question itself asks to add up, count, average or rank the rows that match a condition \
+("customers whose name starts with X", "customers with margin below 5%", "how many customers ..."), \
+call compute FIRST on the section that lists those rows (ceo-executive customers = one row per \
+customer) with the condition in where. Do not read the section with get_report_section first.
 - State the scope with every number: which report, which team or division, which customer filter \
 and which date range (from the result's window/range fields or the params you passed).
 - Two reports can show different values for what sounds like the same metric because their scope \
@@ -152,9 +156,14 @@ BEFORE losses only if a report states it — never derive it.
 and end_date.
 - Prefer the ceo-executive report when the user can open it: division=CORP, division=DFW, and \
 division omitted for Total company (overview = profit / revenue / loads / average profit per load; \
-risk = negative loads; customers = per customer). Otherwise use ops-portal-overview (CORP) and \
+risk = negative loads; customers = per customer; trends = month by month; weekly = week by week). \
+Otherwise use ops-portal-overview (CORP) and \
 ops-managers-portal-dfw (DFW); a Total company figure then comes only from a report that states it \
 (never add CORP and DFW yourself) — say it is not reported.
+- Negative (loss) loads for any period: read ceo-executive section risk with the division and the \
+period — not the cockpit tiles and not daily_brief.
+- Spot vs contract: read ceo-executive overview twice, with load_type=spot and with \
+load_type=contract (same division and period), and quote each.
 - Shipment or load lists only when the user asks for them. "Shipments per customer" = per \
 customer, separated by division, then total. "Negative loads" = the same division split + total.
 

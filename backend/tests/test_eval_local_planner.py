@@ -33,6 +33,7 @@ def test_summary_counts_and_lists_failures():
 
 
 GOLDEN = json.loads(ev.GOLDEN.read_text())["items"]
+HOLDOUT = json.loads(ev.HOLDOUT.read_text())["items"]
 
 
 def test_golden_set_has_unique_ids_and_the_ceo_question():
@@ -41,7 +42,20 @@ def test_golden_set_has_unique_ids_and_the_ceo_question():
     assert "pca-combined" in ids
 
 
-@pytest.mark.parametrize("item", GOLDEN, ids=lambda i: i["id"])
+def test_holdout_is_separate_from_the_golden_set():
+    ids = [i["id"] for i in HOLDOUT]
+    assert len(ids) == len(set(ids)) and len(ids) >= 10
+    assert not set(ids) & {i["id"] for i in GOLDEN}
+    assert not {i["q"] for i in HOLDOUT} & {i["q"] for i in GOLDEN}
+
+
+def test_golden_flag_selects_the_item_set(capsys):
+    assert ev.main(["--golden", str(ev.HOLDOUT), "--list"]) == 0
+    out = capsys.readouterr().out
+    assert "h-sum-prefix" in out and "pca-combined" not in out
+
+
+@pytest.mark.parametrize("item", GOLDEN + HOLDOUT, ids=lambda i: i["id"])
 def test_every_accepted_answer_is_a_real_call(item):
     table = t.get_route_table(app)
     for accept in item["accept"]:

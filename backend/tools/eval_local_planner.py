@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import Any
 
 GOLDEN = Path(__file__).parent / "eval" / "planner_golden.json"
+HOLDOUT = Path(__file__).parent / "eval" / "planner_holdout.json"
 DISCOVERY = frozenset({"list_reports", "list_report_sections"})
 MAX_STEPS = 4
 WILDCARD = "*"
@@ -164,7 +165,7 @@ def _openai_client(base_url: str, timeout: float) -> Any:
 async def run(args: argparse.Namespace) -> dict:
     from app.services.ai_chat_agent import _system_prompt
 
-    items = json.loads(GOLDEN.read_text())["items"]
+    items = json.loads(Path(args.golden).read_text())["items"]
     if args.only:
         items = [i for i in items if i["id"] in set(args.only.split(","))]
     system = _system_prompt()
@@ -196,12 +197,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--base-url", default=os.environ.get("LOCAL_LLM_BASE_URL", ""))
     p.add_argument("--model", default="mistral-small-24b")
     p.add_argument("--timeout", type=float, default=120.0)
+    p.add_argument("--golden", default=str(GOLDEN),
+                   help="item set (default the golden set; tools/eval/planner_holdout.json = hold-out)")
     p.add_argument("--only", help="comma-separated item ids")
     p.add_argument("--out", help="write the full results JSON here")
     p.add_argument("--list", action="store_true", help="print the golden set and exit")
     args = p.parse_args(argv)
     if args.list:
-        for item in json.loads(GOLDEN.read_text())["items"]:
+        for item in json.loads(Path(args.golden).read_text())["items"]:
             print(f"{item['id']}: {item['q']}")
         return 0
     if args.provider == "openai" and not args.base_url:
