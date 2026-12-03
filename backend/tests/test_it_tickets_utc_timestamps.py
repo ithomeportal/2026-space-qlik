@@ -71,7 +71,9 @@ class _Conn:
 
     async def fetchrow(self, sql, *p):
         self.sqls.append(sql)
-        return {"pending_now": 0, "closed": 0, "total": 0}
+        if "$2" in sql:  # the windowed KPI row (tickets CREATED in the range)
+            return {"opened": 7, "still_open": 2, "closed": 5}
+        return {"pending_now": 20, "closed": 5000, "total": 5599}
 
     async def fetchval(self, sql, *p):
         self.sqls.append(sql)
@@ -118,7 +120,7 @@ def test_every_window_bound_is_a_cst_date():
     asyncio.run(it._fetch_table(pool, "Incident", date(2026, 4, 1), date(2026, 4, 2),
                                 it.PENDING_STATUSES, 1, 50, None, "created"))
     windowed = [s for s in pool.conn.sqls if "$2" in s and "$3" in s]
-    assert len(windowed) == 5
+    assert len(windowed) == 6
     for sql in windowed:
         assert re.search(r"created_date >= \$2::date AND (t\.)?created_date < \$3::date", sql)
     assert orig is it.get_itroute_pool
@@ -289,3 +291,16 @@ def test_fe_page_surfaces_a_stale_feed():
     assert "freshness?.stale &&" in page
     assert 'role="alert"' in page
     assert "Data as of" in page
+
+
+def test_all_time_kpis_are_labelled_and_window_kpis_follow_the_range():
+    """2026-12-03: the AI quoted all-time `total` (5,599 SRs) as "opened this week" because the
+    KPIs sat next to `range`. The all-time cards stay; the window gets its own block."""
+    resp = _drive_summary(_Pool())
+    data = resp["data"]
+    assert data["kpis"]["total"] == 5599
+    assert data["kpis_scope"].startswith("all time")
+    assert data["window_kpis"] == {
+        "scope": f"tickets created {data['range']['start']} to {data['range']['end']}",
+        "opened": 7, "still_open": 2, "closed": 5,
+    }

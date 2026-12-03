@@ -268,6 +268,10 @@ async def summary(
 ) -> dict:
     """Single round-trip: KPIs + every chart series for the dashboard.
 
+    ``kpis`` (pending now / closed / total) are ALL-TIME for the ticket type — the dashboard
+    cards ignore the date filter. ``window_kpis`` counts only tickets CREATED in the range
+    (opened, still open, closed). Quote window_kpis for "this week / this month" questions.
+
     The ``range`` filter only drives (a) the History panel and (b) the
     "Created by Week / Day" pending charts. The "Pending by Month" chart
     intentionally ignores the filter so it always shows a stable 12-month
@@ -288,6 +292,19 @@ async def summary(
           COUNT(*) FILTER (WHERE status IN ('Closed','Resolved'))                                        AS closed,
           COUNT(*)                                                                                       AS total
         FROM t
+        """
+    )
+
+    # Tickets CREATED in the selected range (the all-time KPIs above ignore it).
+    window_kpi_sql = (
+        _BASE_CTE
+        + """
+        SELECT
+          COUNT(*)                                                                                       AS opened,
+          COUNT(*) FILTER (WHERE status IN ('Pending','Open','In Progress','Waiting for user response')) AS still_open,
+          COUNT(*) FILTER (WHERE status IN ('Closed','Resolved'))                                        AS closed
+        FROM t
+        WHERE created_date >= $2::date AND created_date < $3::date
         """
     )
 
@@ -413,6 +430,7 @@ async def summary(
 
     async with pool.acquire() as conn:
         kpi = await conn.fetchrow(kpi_sql, *p_type)
+        window_kpi = await conn.fetchrow(window_kpi_sql, *p_window)
         by_month = await conn.fetch(by_month_sql, *p_type)
         status_rows = await conn.fetch(status_sql, *p_type)
         priority_rows = await conn.fetch(priority_sql, *p_type)
@@ -436,6 +454,13 @@ async def summary(
             "type": TYPE_LABELS[type_value],
             "range": {"start": s.isoformat(), "end": e.isoformat()},
             "freshness": _freshness(last_synced, datetime.now(timezone.utc)),
+            "kpis_scope": "all time (not filtered by range) — see window_kpis for the range",
+            "window_kpis": {
+                "scope": f"tickets created {s.isoformat()} to {e.isoformat()}",
+                "opened": window_kpi["opened"] or 0,
+                "still_open": window_kpi["still_open"] or 0,
+                "closed": window_kpi["closed"] or 0,
+            },
             "kpis": {
                 "pending_now": pending_now,
                 "closed": closed,
