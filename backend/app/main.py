@@ -24,6 +24,7 @@ from app.routers import (
     admin,
     ai_chat,
     admin_cashflow,
+    admin_cashflow_category,
     attrition_pipedrive,
     attrition_wow,
     attrition_wow_digest,
@@ -916,6 +917,15 @@ async def lifespan(app: FastAPI):
                 )
                 """
             )
+
+            # Admin Aging Category (2026-12-04): per-order "why unbilled".
+            # Own try: this lifespan block shares ONE handler that drops the
+            # pool, and a failed CREATE must cost only the Category column
+            # (the read merge fails soft), never the whole portal.
+            try:
+                await app.state.pool.execute(admin_cashflow_category.DDL)
+            except Exception as e:
+                logger.warning(f"aging_order_category DDL failed: {type(e).__name__}: {e}")
 
             # KAM Performance - DFW (2026-05-19): per-user scratchpad tables.
             # Bruno's PDF: Tabs 1/4/5 are editable, Tab 3 has a free-text note.
@@ -2466,6 +2476,7 @@ app.include_router(sales_bot_performance.router, prefix="/api")
 app.include_router(attrition_pipedrive.router, prefix="/api")
 app.include_router(it_tickets.router, prefix="/api")
 app.include_router(admin_cashflow.router, prefix="/api")
+app.include_router(admin_cashflow_category.router, prefix="/api")
 app.include_router(kam_performance_dfw.router, prefix="/api")
 for _bonus_router in bonus_calculator.BONUS_ROUTERS:
     app.include_router(_bonus_router, prefix="/api")

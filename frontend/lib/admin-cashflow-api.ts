@@ -1,6 +1,7 @@
 "use client"
 
-import { useQuery } from "@tanstack/react-query"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { mutationErrorToast } from "@/lib/mutation-error"
 
 interface ApiResponse<T> {
   success: boolean
@@ -19,7 +20,25 @@ interface ApiResponse<T> {
     late_days?: number
     min_avg_days?: number
     buckets?: TopDelayedBucket[]
+    // Admin Aging Update PDF (2026-12-04) R1 — the two unbilled tables ship the
+    // Category option list with every page (backend = single source of truth)
+    // and say whether the hub could be read (false ⇒ dropdowns disabled).
+    category_options?: AgingCategoryOption[]
+    categories_available?: boolean
   }
+}
+
+// Admin Aging Update PDF (2026-12-04) R1 — "why is this order unbilled".
+export interface AgingCategoryOption {
+  code: string
+  label: string
+  hint: string | null
+}
+
+export interface AgingCategoryFields {
+  category?: string | null
+  category_by?: string | null // editor e-mail
+  category_at?: string | null // ISO timestamp
 }
 
 async function apiFetch<T>(path: string): Promise<ApiResponse<T>> {
@@ -137,6 +156,15 @@ export interface AdminCashflowKpis {
   pct_carrinv_bill_le1: number
   avg_days_del_bill: number
   avg_days_bol_bill: number
+  // Admin Aging Update PDF (2026-12-04) R2/R3 — Projected = headline population
+  // PLUS unbilled loads counted at (today − start). A floor, not a forecast.
+  // null = nothing in scope. Optional so an older backend still type-checks.
+  avg_days_del_bill_projected?: number | null
+  del_pending_count?: number
+  del_pending_over3?: number
+  avg_days_bol_bill_projected?: number | null
+  bol_pending_count?: number
+  bol_pending_over3?: number
   delivered_not_billed_usd: number
   ready_not_billed_usd: number
   total_unbilled_usd: number
@@ -204,7 +232,7 @@ export interface AdminCashflowTimingMonthly {
   carrinv: TimingMetricSeries
 }
 
-export interface DeliveredNotBilledRow {
+export interface DeliveredNotBilledRow extends AgingCategoryFields {
   id: string | null
   ship_date: string | null
   dest_actual_arrival: string | null
@@ -220,7 +248,7 @@ export interface DeliveredNotBilledRow {
   days_since_delivery: number | null
 }
 
-export interface ReadyNotBilledRow {
+export interface ReadyNotBilledRow extends AgingCategoryFields {
   id: string | null
   ship_date: string | null
   bol_recv_date: string | null
@@ -487,6 +515,86 @@ export function useReadyNotBilled(
       ),
     staleTime: 60 * 1000,
     ...RETRY,
+  })
+}
+
+// Admin Aging Update PDF (2026-12-04) R1 — set / clear one order's Category.
+// ONE row per (company, order) in the hub, so an order sitting in BOTH tables
+// changes in both: the optimistic patch walks every cached page of both lists.
+export interface SetAgingCategoryInput {
+  company_id: string
+  order_id: string
+  category: string | null
+}
+
+type UnbilledPage = ApiResponse<(AgingCategoryFields & { id: string | null; company_id: string })[]>
+
+const UNBILLED_LISTS = ["delivered-not-billed", "ready-not-billed"] as const
+
+// Immutable patch of one (company, order) across every cached page of both lists.
+function patchOrder(
+  qc: ReturnType<typeof useQueryClient>,
+  b: Pick<SetAgingCategoryInput, "company_id" | "order_id">,
+  fields: AgingCategoryFields,
+) {
+  for (const list of UNBILLED_LISTS) {
+    qc.setQueriesData<UnbilledPage>({ queryKey: ["admin-cashflow", list] }, (page) =>
+      page?.data
+        ? {
+            ...page,
+            data: page.data.map((r) =>
+              r.id === b.order_id && r.company_id === b.company_id ? { ...r, ...fields } : r,
+            ),
+          }
+        : page,
+    )
+  }
+}
+
+export function useSetAgingCategory() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async (b: SetAgingCategoryInput) => {
+      const res = await fetch("/api/proxy/custom/admin-cashflow/category", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(b),
+      })
+      if (!res.ok) throw new Error(`API error: ${res.status}`)
+      return res.json() as Promise<ApiResponse<AgingCategoryFields>>
+    },
+    onMutate: async (b) => {
+      // Remember only THIS order's previous fields: a rollback must undo this
+      // edit alone, never restore whole pages over a later edit to another row.
+      let previous: AgingCategoryFields | undefined
+      for (const list of UNBILLED_LISTS) {
+        const key = ["admin-cashflow", list]
+        await qc.cancelQueries({ queryKey: key })
+        for (const [, page] of qc.getQueriesData<UnbilledPage>({ queryKey: key })) {
+          const hit = page?.data?.find(
+            (r) => r.id === b.order_id && r.company_id === b.company_id,
+          )
+          if (hit && previous === undefined) {
+            previous = {
+              category: hit.category ?? null,
+              category_by: hit.category_by ?? null,
+              category_at: hit.category_at ?? null,
+            }
+          }
+        }
+      }
+      patchOrder(qc, b, { category: b.category, category_by: null, category_at: null })
+      return { previous }
+    },
+    onError: (err, b, ctx) => {
+      if (ctx?.previous) patchOrder(qc, b, ctx.previous)
+      mutationErrorToast("Save category")(err)
+    },
+    onSettled: () => {
+      for (const list of UNBILLED_LISTS) {
+        qc.invalidateQueries({ queryKey: ["admin-cashflow", list] })
+      }
+    },
   })
 }
 

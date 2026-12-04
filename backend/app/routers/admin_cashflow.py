@@ -58,6 +58,12 @@ from app.billing_blnum import billing_blnum_join
 from app.clock import cst_today
 from app.datalake import pad_variants as _pad_variants
 from app.division_marker import team_membership_sql
+from app.routers.admin_cashflow_category import (
+    category_csv,
+    category_meta,
+    fetch_categories,
+    with_categories,
+)
 from app.routers.deps import get_datalake_gold_pool, require_report_access
 
 
@@ -388,6 +394,44 @@ async def facets(
 # ---------------------------------------------------------------------------
 
 
+# Admin Aging Update PDF (2026-12-04) R2/R3 — "Projected" Avg Days.
+# Pending = UNBILLED (bill_date < 2000, the McLeod sentinel — the same
+# predicate as the two unbilled tables) with a real start date. The billed arm
+# repeats the headline average's predicate exactly, so with zero pending loads
+# Projected == headline. GREATEST(…, 0): a start stamped in the future must not
+# pull the average DOWN.
+# The "already exceeded N days" count shown under Projected (the PDF says 3).
+PENDING_OVER_DAYS = 3
+_PENDING_DAYS = "GREATEST({today}::date - {start}::date, 0)"
+_DEL_SCOPE = (
+    "status IN ('D','P')"
+    " AND dest_actual_arrival > '2000-01-01'::date"
+)
+_PROJECTED_SQL = (
+    "(SELECT AVG(CASE WHEN bill_date > '2000-01-01'::date"
+    " THEN bill_date::date - {start}::date"
+    " ELSE " + _PENDING_DAYS + " END)::numeric"
+    " FROM base WHERE {scope} AND {start} > '2000-01-01'::date"
+    " AND (bill_date > '2000-01-01'::date OR bill_date < '2000-01-01'::date)"
+    ") AS avg_days_{name}_bill_projected,"
+    " (SELECT COUNT(*) FROM base WHERE {scope} AND {start} > '2000-01-01'::date"
+    " AND bill_date < '2000-01-01'::date) AS {name}_pending_count,"
+    " (SELECT COUNT(*) FROM base WHERE {scope} AND {start} > '2000-01-01'::date"
+    " AND bill_date < '2000-01-01'::date"
+    " AND " + _PENDING_DAYS + " > " + str(PENDING_OVER_DAYS) + ") AS {name}_pending_over3"
+)
+
+
+def _projected_payload(row, name: str) -> dict:
+    """Wire fields for one Projected average; None when nothing is in scope."""
+    proj = row[f"avg_days_{name}_bill_projected"]
+    return {
+        f"avg_days_{name}_bill_projected": float(proj) if proj is not None else None,
+        f"{name}_pending_count": int(row[f"{name}_pending_count"] or 0),
+        f"{name}_pending_over3": int(row[f"{name}_pending_over3"] or 0),
+    }
+
+
 @router.get("/kpis")
 async def kpis(
     request: Request,
@@ -413,6 +457,10 @@ async def kpis(
         customers=_parse_customers(customers), customer_mode=customer_mode,
     )
     date_frag = _date_fragment("c", s, e, params)
+    # Admin Aging Update PDF (2026-12-04) R2/R3: the Projected averages run the
+    # pending clock to TODAY in CST (Render/Aiven sessions are UTC).
+    params.append(cst_today())
+    p_today = len(params)
 
     # Single CTE — one round-trip computes every KPI on the same in-scope set.
     sql = f"""
@@ -498,6 +546,17 @@ async def kpis(
         WHERE bill_date    > '2000-01-01'::date
           AND bol_recv_date > '2000-01-01'::date
       )::numeric AS avg_days_bol_bill,
+
+      -- Admin Aging Update PDF (2026-12-04) R2/R3 — "Projected" averages.
+      -- SAME population as the headline average above, PLUS the loads that are
+      -- not billed yet (bill_date sentinel) but whose clock has started: they
+      -- count with the days elapsed SO FAR (today − start). A FLOOR, not a
+      -- forecast — it can only rise as those loads get billed. A pending load
+      -- with no start date has no trackable clock and stays out.
+      {_PROJECTED_SQL.format(start="dest_actual_departure", today=f"${p_today}",
+                             scope=_DEL_SCOPE, name="del")},
+      {_PROJECTED_SQL.format(start="bol_recv_date", today=f"${p_today}",
+                             scope="TRUE", name="bol")},
 
       -- $ KPI #1: Delivered but not billed
       (
@@ -670,6 +729,8 @@ async def kpis(
             "pct_carrinv_bill_le1": float(row["pct_carrinv_bill_le1"] or 0) * 100.0,
             "avg_days_del_bill": float(row["avg_days_del_bill"] or 0),
             "avg_days_bol_bill": float(row["avg_days_bol_bill"] or 0),
+            **_projected_payload(row, "del"),
+            **_projected_payload(row, "bol"),
             "delivered_not_billed_usd": delivered_not_billed,
             "ready_not_billed_usd": ready_not_billed,
             "total_unbilled_usd": total_unbilled,
@@ -1195,14 +1256,18 @@ async def delivered_not_billed(
         )
         grand = float(grand_row["s"] or 0)
 
+    # Admin Aging Update PDF (2026-12-04) R1 — Category from the hub (fail soft).
+    found = await fetch_categories(request, ((d["company_id"], d["id"]) for d in data))
+
     return {
         "success": True,
-        "data": data,
+        "data": with_categories(data, found),
         "meta": {
             "total": total,
             "page": page,
             "limit": limit,
             "grand_total_revenue": grand,
+            **category_meta(found),
         },
     }
 
@@ -1329,14 +1394,18 @@ async def ready_not_billed(
         for r in rows
     ]
 
+    # Admin Aging Update PDF (2026-12-04) R1 — Category from the hub (fail soft).
+    found = await fetch_categories(request, ((d["company_id"], d["id"]) for d in data))
+
     return {
         "success": True,
-        "data": data,
+        "data": with_categories(data, found),
         "meta": {
             "total": total,
             "page": page,
             "limit": limit,
             "grand_total_revenue": total_revenue,
+            **category_meta(found),
         },
     }
 
@@ -2065,10 +2134,11 @@ async def delivered_not_billed_csv(
     ORDER BY {order_by}
     """
     rows = await pool.fetch(sql, *params)
+    cats = await fetch_categories(request, ((r["company_id"], r["id"]) for r in rows))
     header = [
         "Order", "BL #", "Company", "Team", "Customer", "Carrier Name",
         "Ship Date", "Delivered",
-        "Days Since Delivery", "Revenue (USD)",
+        "Days Since Delivery", "Revenue (USD)", "Category",
     ]
     body = (
         [
@@ -2082,6 +2152,7 @@ async def delivered_not_billed_csv(
             _iso(r["dest_actual_arrival"]),
             r["days_since_delivery"] if r["days_since_delivery"] is not None else "",
             float(r["total_charge"] or 0),
+            category_csv(cats, r["company_id"], r["id"]),
         ]
         for r in rows
     )
@@ -2144,10 +2215,11 @@ async def ready_not_billed_csv(
     ORDER BY {order_by}
     """
     rows = await pool.fetch(sql, *params)
+    cats = await fetch_categories(request, ((r["company_id"], r["id"]) for r in rows))
     header = [
         "Order", "BL #", "Company", "Team", "Customer", "Carrier Name",
         "Ship Date", "BOL Recv",
-        "Days Since BOL Recv", "Revenue (USD)",
+        "Days Since BOL Recv", "Revenue (USD)", "Category",
     ]
     body = (
         [
@@ -2161,6 +2233,7 @@ async def ready_not_billed_csv(
             _iso(r["bol_recv_date"]),
             r["days_since_bol_recv"] if r["days_since_bol_recv"] is not None else "",
             float(r["total_charge"] or 0),
+            category_csv(cats, r["company_id"], r["id"]),
         ]
         for r in rows
     )

@@ -170,7 +170,7 @@ async def test_delivered_csv_has_bl_column() -> None:
     header, first = resp.body.decode().splitlines()[:2]
     assert header == (
         "Order,BL #,Company,Team,Customer,Carrier Name,Ship Date,Delivered,"
-        "Days Since Delivery,Revenue (USD)"
+        "Days Since Delivery,Revenue (USD),Category"  # + Category (Aging Update 2026-12-04)
     )
     assert first.startswith("0352397,378-38826*spot,")
 
@@ -183,7 +183,7 @@ async def test_ready_csv_has_bl_column() -> None:
     header, first = resp.body.decode().splitlines()[:2]
     assert header == (
         "Order,BL #,Company,Team,Customer,Carrier Name,Ship Date,BOL Recv,"
-        "Days Since BOL Recv,Revenue (USD)"
+        "Days Since BOL Recv,Revenue (USD),Category"  # + Category (Aging Update 2026-12-04)
     )
     assert first.startswith("0351107,,")  # absent BL = empty cell, never "None"
 

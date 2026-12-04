@@ -147,6 +147,7 @@ export function KpiStrip({ kpis, loading, sparklines, filters }: Props) {
         actual={kpis?.avg_days_del_bill}
         warnAbove={2}
         detail={detailLeGt(kpis, "≤2d", ">2d", "del_le2", "del_total")}
+        projected={loading ? undefined : projectedFrom(kpis, "del")}
       />
       <PctKpiCard
         icon={<FileText className="h-4 w-4 text-[#1B3A5C]" />}
@@ -168,6 +169,7 @@ export function KpiStrip({ kpis, loading, sparklines, filters }: Props) {
         warnAbove={1}
         detail={detailLeGt(kpis, "≤1d", ">1d", "bol_le1", "bol_total")}
         trend={kpis?.trend?.avg_days_bol}
+        projected={loading ? undefined : projectedFrom(kpis, "bol")}
       />
       <PctKpiCard
         icon={<Receipt className="h-4 w-4 text-[#1B3A5C]" />}
@@ -210,6 +212,60 @@ export function KpiStrip({ kpis, loading, sparklines, filters }: Props) {
   )
 }
 
+// Admin Aging Update PDF (2026-12-04) R2/R3 — "Projected" Avg Days: the
+// headline's loads PLUS the unbilled ones counted at (today − start). It is a
+// FLOOR — it can only rise as those pending loads get billed.
+interface ProjectedInfo {
+  value: number | null
+  pending: number
+  over3: number
+}
+
+function projectedFrom(
+  kpis: AdminCashflowKpis | undefined,
+  key: "del" | "bol",
+): ProjectedInfo | undefined {
+  if (!kpis) return undefined
+  const value = kpis[`avg_days_${key}_bill_projected`]
+  if (value === undefined) return undefined // older backend
+  return {
+    value,
+    pending: kpis[`${key}_pending_count`] ?? 0,
+    over3: kpis[`${key}_pending_over3`] ?? 0,
+  }
+}
+
+function daysTone(v: number, warnAbove: number): string {
+  if (v <= warnAbove) return "text-[#065F46]"
+  if (v <= warnAbove * 1.5) return "text-[#92400E]"
+  return "text-[#991B1B]"
+}
+
+const PROJECTED_TITLE =
+  "Projected = billed loads + loads not billed yet, each unbilled load counted " +
+  "with the days it has waited so far (today, CST). A floor: it rises as those loads get billed."
+
+function ProjectedLine({ p, warnAbove }: { p: ProjectedInfo; warnAbove: number }) {
+  return (
+    <div className="mt-1 text-[11px] text-[#374151]" title={PROJECTED_TITLE}>
+      <span className="text-[#6B7280]">Projected </span>
+      <span
+        className={`font-semibold tabular-nums ${
+          p.value === null ? "text-[#6B7280]" : daysTone(p.value, warnAbove)
+        }`}
+      >
+        {p.value === null ? "—" : fmtDays(p.value)}
+      </span>
+      <div className="text-[10px] text-[#6B7280] tabular-nums">
+        incl. {fmtCount(p.pending)} unbilled
+        {p.over3 > 0 && (
+          <span className="text-[#991B1B]"> · {fmtCount(p.over3)} &gt;3d</span>
+        )}
+      </div>
+    </div>
+  )
+}
+
 interface AvgDaysKpiProps {
   icon: React.ReactNode
   label: string
@@ -218,9 +274,10 @@ interface AvgDaysKpiProps {
   warnAbove: number
   detail?: DetailRow[]
   trend?: KpiTrendCmp
+  projected?: ProjectedInfo
 }
 
-function AvgDaysKpiCard({ icon, label, value, actual, warnAbove, detail, trend }: AvgDaysKpiProps) {
+function AvgDaysKpiCard({ icon, label, value, actual, warnAbove, detail, trend, projected }: AvgDaysKpiProps) {
   // green if at/below target days; amber within 50% over; red beyond.
   let tone = "border-[#E5E7EB] bg-white"
   let valueColor = "text-[#1B3A5C]"
@@ -246,6 +303,7 @@ function AvgDaysKpiCard({ icon, label, value, actual, warnAbove, detail, trend }
         {value}
       </div>
       <TrendPill cmp={trend} higherIsBetter={false} />
+      {projected && <ProjectedLine p={projected} warnAbove={warnAbove} />}
       <div className="mt-1 text-[10px] text-[#6B7280]">target ≤{warnAbove}d</div>
       <KpiDetail rows={detail} />
     </div>

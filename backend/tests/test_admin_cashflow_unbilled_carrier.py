@@ -114,7 +114,7 @@ async def test_delivered_csv_columns() -> None:
     header, first = resp.body.decode().splitlines()[:2]
     assert header == (
         "Order,BL #,Company,Team,Customer,Carrier Name,Ship Date,Delivered,"
-        "Days Since Delivery,Revenue (USD)"
+        "Days Since Delivery,Revenue (USD),Category"  # + Category (Aging Update 2026-12-04)
     )
     assert "ALLIANCE EXPRESS TRANSPORTATION LLC" in first
 
@@ -127,7 +127,7 @@ async def test_ready_csv_columns_drop_status_and_orig_sched_early() -> None:
     header = resp.body.decode().splitlines()[0]
     assert header == (
         "Order,BL #,Company,Team,Customer,Carrier Name,Ship Date,BOL Recv,"
-        "Days Since BOL Recv,Revenue (USD)"
+        "Days Since BOL Recv,Revenue (USD),Category"  # + Category (Aging Update 2026-12-04)
     )
 
 

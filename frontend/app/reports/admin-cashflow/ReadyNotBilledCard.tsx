@@ -7,6 +7,7 @@ import {
   useReadyNotBilled,
   type AdminCashflowFilters,
   type ReadyNotBilledRow,
+  type AgingCategoryOption,
 } from "@/lib/admin-cashflow-api"
 import { useDebounce } from "@/lib/use-debounce"
 import { DownloadCsvButton } from "./DownloadCsvButton"
@@ -20,6 +21,7 @@ import {
   BlnumCell,
   CustomerFilterLink,
 } from "./UnbilledShared"
+import { CategoryCell } from "./CategoryCell"
 
 const PAGE_SIZE = 25
 const EXPANDED_PAGE_SIZE = 100
@@ -36,12 +38,17 @@ function ReadyTable({
   sort,
   onSort,
   onCustomerClick,
+  categoryOptions,
+  categoriesAvailable,
 }: {
   rows: ReadyNotBilledRow[]
   loading: boolean
   sort: string
   onSort: (s: string) => void
   onCustomerClick?: (name: string) => void
+  // Admin Aging Update PDF (2026-12-04) R1 — from the page's meta.
+  categoryOptions: AgingCategoryOption[]
+  categoriesAvailable: boolean
 }) {
   return (
     <div className="overflow-auto">
@@ -56,18 +63,20 @@ function ReadyTable({
             <SortableTh label="BOL Recv" col="bol_asc" colDesc="bol_desc" current={sort} onChange={onSort} />
             <SortableTh label="Days" col="days_asc" colDesc="days_desc" current={sort} onChange={onSort} align="right" />
             <SortableTh label="$ Revenue" col="revenue_asc" colDesc="revenue_desc" current={sort} onChange={onSort} align="right" />
+            {/* Admin Aging Update PDF (2026-12-04) R1: right after $ Revenue. */}
+            <th className="px-2 py-1.5 text-left">Category</th>
           </tr>
         </thead>
         <tbody>
           {loading ? (
             <tr>
-              <td colSpan={8} className="py-8 text-center">
+              <td colSpan={9} className="py-8 text-center">
                 <Loader2 className="mx-auto h-4 w-4 animate-spin text-[#6B7280]" />
               </td>
             </tr>
           ) : rows.length === 0 ? (
             <tr>
-              <td colSpan={8} className="py-8 text-center text-[#9CA3AF]">
+              <td colSpan={9} className="py-8 text-center text-[#9CA3AF]">
                 No ready-but-unbilled loads in current filters 🎉
               </td>
             </tr>
@@ -98,6 +107,13 @@ function ReadyTable({
                 </td>
                 <td className="px-2 py-1.5 text-right tabular-nums">
                   {fmtUsd(r.total_charge)}
+                </td>
+                <td className="px-2 py-1">
+                  <CategoryCell
+                    row={r}
+                    options={categoryOptions}
+                    available={categoriesAvailable}
+                  />
                 </td>
               </tr>
             ))
@@ -143,6 +159,8 @@ function ReadyExpanded({
         sort={sort}
         onSort={onSort}
         onCustomerClick={onCustomerClick}
+        categoryOptions={data?.meta?.category_options ?? []}
+        categoriesAvailable={data?.meta?.categories_available ?? false}
       />
       <Pager page={page} pages={pages} total={total} size={EXPANDED_PAGE_SIZE} onChange={setPage} />
     </>
@@ -216,6 +234,8 @@ export function ReadyNotBilledCard({ filters, onCustomerClick }: Props) {
         sort={sort}
         onSort={setSort}
         onCustomerClick={onCustomerClick}
+        categoryOptions={data?.meta?.category_options ?? []}
+        categoriesAvailable={data?.meta?.categories_available ?? false}
       />
       <Pager page={page} pages={pages} total={total} size={PAGE_SIZE} onChange={setPage} />
 
