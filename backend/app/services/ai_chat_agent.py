@@ -359,12 +359,24 @@ async def run_conversation(*, message: str, history: list[dict], session: ToolSe
     messages = history_to_messages(history, message)
     budget = MAX_TOOLS_PER_QUESTION
     started = time.monotonic()
+    # Latency study 2026-12-04: one INFO line per question — model vs tool time per round.
+    trace: list[str] = []
+
+    def _done(answer: str) -> str:
+        logger.info("ai-chat timings: %s total=%.2fs mode=%s", " ".join(trace),
+                    time.monotonic() - started, mode or "chat")
+        return answer
+
     for round_no in range(1, MAX_TOOL_ROUNDS + 1):
+        t0 = time.monotonic()
         response = await _call(model, messages, "auto", mode)
         calls = _tool_calls(response)
+        trace.append(f"r{round_no}.model={time.monotonic() - t0:.2f}s")
         if not calls:
-            return _text_of(response) or EMPTY_ANSWER
+            return _done(_text_of(response) or EMPTY_ANSWER)
+        t0 = time.monotonic()
         results = await _run_tools(session, calls, budget)
+        trace.append(f"r{round_no}.tools[{len(calls)}]={time.monotonic() - t0:.2f}s")
         budget -= min(len(calls), MAX_TOOLS_PER_ROUND, budget)
         late = time.monotonic() - started >= TOOL_PHASE_DEADLINE_SECONDS
         out_of_tools = round_no == MAX_TOOL_ROUNDS or budget <= 0 or late
@@ -377,5 +389,7 @@ async def run_conversation(*, message: str, history: list[dict], session: ToolSe
             messages.append({"role": "user", "content": FINAL_ROUND_NOTE})
             break  # straight to the forced final answer — no more tool-enabled rounds
 
+    t0 = time.monotonic()
     final = await _call(model, messages, "none", mode)
-    return _text_of(final) or EMPTY_ANSWER
+    trace.append(f"final.model={time.monotonic() - t0:.2f}s")
+    return _done(_text_of(final) or EMPTY_ANSWER)

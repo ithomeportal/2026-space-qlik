@@ -1185,3 +1185,15 @@ def test_range_description_names_the_presets():
     desc = json.dumps(ai_chat_tools.TOOL_DEFINITIONS)
     for preset in ("today", "yesterday", "wtd", "last_week", "mtd", "last_month", "qtd", "ytd"):
         assert preset in desc
+
+
+def test_each_question_logs_one_timing_line_per_round(client, monkeypatch, caplog):
+    # Latency study 2026-12-04: model vs tool time per round, one line per question.
+    script = _Script(_resp(_tool("list_reports", {})), _resp(_text("Done.")))
+    monkeypatch.setattr(ai_chat_agent, "create_message", script)
+    with caplog.at_level("INFO", logger=ai_chat_agent.logger.name):
+        assert _ask(client).status_code == 200
+    lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("ai-chat timings:")]
+    assert len(lines) == 1
+    assert "r1.model=" in lines[0] and "r1.tools[1]=" in lines[0] and "r2.model=" in lines[0]
+    assert "total=" in lines[0] and "mode=chat" in lines[0]
