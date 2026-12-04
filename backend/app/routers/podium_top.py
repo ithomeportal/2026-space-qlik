@@ -74,6 +74,14 @@ BOOKER_NAMES: tuple[str, ...] = (
     "Roberto Barcenas",
     "Maria Gonzalez",
     "Ali Cisneros",
+    # "space -- DFW Podium Set Updates.pdf" (2026-12-04) R1: + three bookers.
+    "Andrea Tello",
+    "Miguel Silva",
+    # The PDF writes "Kraufeerg"; McLeod holds BOTH "KRAUFEERG DERFLINGHER"
+    # (≤ 2026-10-13) and "KRAUFEER DERFLINGHER" (current). Tokens are
+    # SUBSTRING-matched, so the shorter "kraufeer" catches both spellings —
+    # "Kraufeerg" would silently drop every load since mid-October.
+    "Kraufeer Derflingher",
 )
 
 # posted_by_name in McLeod can vary by case, accent, token order
