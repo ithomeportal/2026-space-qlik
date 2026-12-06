@@ -85,9 +85,6 @@ SECTION_ALLOWLIST = frozenset({
     "this-week", "weeks", "accuracy", "sources",
     # Ops Portal KPI chart "Fuel" (2026-10-31): public EIA diesel prices, read-only.
     "fuel",
-    # Augie Funnel (2026-11-09): which loads miss carrier/driver fields — flags only,
-    # never the values (no phone numbers or e-mail addresses on the wire).
-    "missing-info",
     # Access Doors (2026-11-18): per-READER punch counts vs their normal — reader
     # names and counts only, no person; says whether the door data is complete.
     "door-feed-health",
@@ -490,7 +487,7 @@ def readable_sections(report_key: Any, *, catalog_keys: frozenset[str],
 # exec-meeting-recruitment `tickets` / `people`, booker `sources[].updated_at`.
 FRESHNESS_STAMP_KEYS = frozenset({
     "as_of", "last_updated", "updated_at", "refreshed_at", "loaded_at",
-    "loads_updated", "loads_ts", "webhooks_received", "wh_ts", "received",
+    "received",
     "heartbeat", "spot", "gold", "tickets", "people",
 })
 # Containers never descended into (window bounds / bookkeeping).

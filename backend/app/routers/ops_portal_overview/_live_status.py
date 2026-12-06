@@ -11,7 +11,7 @@ loads McLeod had already moved to ``P`` (picked up) — 55 of the 85 pickups of
 stays fresh, so the board just keeps showing loads as "covered".
 
 ``app_augment_n8n_data_ra_rt`` (same gold DB, fed by the n8n McLeod webhook that
-Augie uses — already read in production by ``augie_funnel`` and the PCA mails)
+Augie used — McLeod-live, still read in production by the PCA mails)
 carries McLeod's own ``order_status`` minutes after the change. An order that
 v4 calls ``A`` but McLeod already calls ``P`` / ``D`` / ``V`` is not open: it
 leaves the Cover boards. Production stays on v4 (Diego, 2026-11-02) — the

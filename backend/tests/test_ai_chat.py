@@ -47,7 +47,7 @@ CATALOG = [
     ("ceo-cockpit", "CEO Cockpit", ["corp"]),
     ("budget-followup-2026", "2026 Official Budget Follow Up", ["corp"]),
     ("bonus-calculator", "Bonus Calculator", ["corp"]),
-    ("augie-funnel", "Funnel Augie Activities", ["corp"]),
+    ("customer-lifespan", "Customer Lifespan", ["corp"]),
     ("xray-corp-mng", "XRay CORP Mng", ["ceo"]),
     ("rfp-performance", "RFP Performance", ["corp"]),
     ("ops-margins", "Ops Margins", ["corp"]),
@@ -131,14 +131,14 @@ def _build_app(seen: list):
         _record("losses-lanes/summary", user, request)
         raise HTTPException(status_code=403, detail="You do not have access to this report")
 
-    @app.post("/api/custom/augie-funnel/summary")
-    async def augie_write(request: Request, user: dict = Depends(require_user)):
-        _record("augie-funnel/summary POST", user, request)
+    @app.post("/api/custom/customer-lifespan/summary")
+    async def demo_write(request: Request, user: dict = Depends(require_user)):
+        _record("customer-lifespan/summary POST", user, request)
         return {"success": True}
 
-    @app.get("/api/custom/augie-funnel/by-team")
-    async def augie_big(request: Request, user: dict = Depends(require_user)):
-        _record("augie-funnel/by-team", user, request)
+    @app.get("/api/custom/customer-lifespan/by-team")
+    async def demo_big(request: Request, user: dict = Depends(require_user)):
+        _record("customer-lifespan/by-team", user, request)
         return {"success": True, "data": {"rows": ["y" * 100] * 500}}
 
     @app.get("/api/custom/rfp-performance/summary")
@@ -462,7 +462,7 @@ def test_ceo_cockpit_summary_tool(client, monkeypatch, seen):
 
 def test_tool_results_are_truncated_to_6000_chars(client, monkeypatch):
     script = _Script(
-        _resp(_tool("get_report_section", {"report_key": "augie-funnel", "section": "by-team"})),
+        _resp(_tool("get_report_section", {"report_key": "customer-lifespan", "section": "by-team"})),
         _resp(_text("ok")),
     )
     monkeypatch.setattr(ai_chat_agent, "create_message", script)
@@ -490,7 +490,7 @@ ROUTES = {
 }
 CATALOG_KEYS = frozenset({"hd-spot", "bonus-calculator", "bonus-calculator-dfw",
                           "division-payment-calculator", "admin-cashflow",
-                          "kam-performance-dfw", "budget-followup-2026", "augie-funnel",
+                          "kam-performance-dfw", "budget-followup-2026", "customer-lifespan",
                           "corp-t1-direct-compare"})
 
 
@@ -532,9 +532,9 @@ def test_payroll_and_denied_reports_are_rejected(key):
 
 
 def test_write_only_route_is_rejected():
-    # 'summary' is an allowlisted NAME, but augie-funnel only has it as a POST here
+    # 'summary' is an allowlisted NAME, but customer-lifespan only has it as a POST here
     with pytest.raises(ToolInputError):
-        _validate("augie-funnel", "summary")
+        _validate("customer-lifespan", "summary")
 
 
 @pytest.mark.parametrize("section", ["notes", "digest-email", "explain", "rows", "orders.csv",
@@ -965,9 +965,9 @@ def test_oldest_timestamp_reads_only_freshness_stamps_not_business_dates():
     assert oldest_timestamp({"sources": [{"key": "a", "updated_at": "2026-10-17T01:00:00"},
                                          {"key": "b", "updated_at": "2026-10-16T01:00:00"}]}) \
         == "2026-10-16T01:00:00"
-    # augie funnel
-    assert oldest_timestamp({"loads_updated": "2026-10-17T07:00:00",
-                             "webhooks_received": "2026-10-17T03:00:00+00:00"}) == "2026-10-17T03:00:00+00:00"
+    # edi-load-tenders: `received` is the feed stamp
+    assert oldest_timestamp({"received": "2026-10-17T03:00:00+00:00",
+                             "stale_minutes": 5}) == "2026-10-17T03:00:00+00:00"
 
 
 def test_a_report_with_no_load_stamp_is_as_of_yesterdays_close(client, monkeypatch):
