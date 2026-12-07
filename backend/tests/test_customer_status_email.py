@@ -62,7 +62,8 @@ def test_every_template_destination_code_is_configured():
         "pca-donna": {"PCADDOTX"},
         "pca-laredo": {"ALDETLJA", "ASCMAPNX", "BOXUCANX", "CORRSAJA", "EMPASAN1", "ALTOSAJA",
                        "IECEMON1", "INNOSANX", "NEFAZAJA", "PARQTLJA",
-                       "ALTATLJ1", "ALTAGUJA"},  # Ops 2026-10-20
+                       "ALTATLJ1", "ALTAGUJA",  # Ops 2026-10-20
+                       "CORRSAJ1"},  # Ops 2026-12-07
         "pca-el-paso": {"ABMAJUCI", "DIGSJUCI", "NEFAJUCH", "TECNCHCI", "PCAEELTX"},
         "pca-reynosa": {"REYNOSA", "REGIRITM", "AGEBRETM", "WOORRETM"},
     }
@@ -884,6 +885,22 @@ def test_ops_answer_2026_10_20_laredo_consignees():
     assert m(laredo, "Empaques Cartones y Suministros", "TLAQUEPAQUE, JA").code == "ALTOSAJA"
     assert m(laredo, "ALTA TRANSFORMACIONES", "TLAJOMULCO DE ZUNIGA, JA").code == "ALTATLJ1"
     assert m(laredo, "Alta Transformacion", "GUADALAJARA, JA").code == "ALTAGUJA"
+
+
+def test_ops_request_2026_12_07_heavy_box_santa_cruz_in_laredo():
+    """Magaly 2026-12-07: CORRSAJ1 Corrugados Heavy Box SA (Santa Cruz de las
+    Flores, JA; load 0355252) joins LAREDO. San Isidro stays CORRSAJA, and the
+    'SA DE CV' Tlajomulco name (a different location, all voided) stays out."""
+    laredo = config.REPORTS_BY_KEY["pca-laredo"]
+    m = config.match_destination
+    dest = m(laredo, "Corrugados Heavy Box SA", "SANTA CRUZ DE LAS FLORES, JA")
+    assert dest.code == "CORRSAJ1"
+    assert dest.tz == config.TZ_MX_CENTRAL
+    assert m(laredo, "CORRUGADOS HEAVY BOX SAN ISIDRO", "SAN ISIDRO, JA").code == "CORRSAJA"
+    assert m(laredo, "CORRUGADOS HEAVY BOX SA DE CV", "TLAJOMULCO DE ZUNIGA, JA") is None
+    for other in config.REPORTS:
+        if other.key != "pca-laredo":
+            assert m(other, "Corrugados Heavy Box SA", "SANTA CRUZ DE LAS FLORES, JA") is None
 
 
 # ---------------------------------------------------------------------------

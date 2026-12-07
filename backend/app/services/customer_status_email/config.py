@@ -108,6 +108,9 @@ REPORTS: tuple[CustomerReport, ...] = (
             Destination("ASCMAPNX", ("ASC MANUFACTURING",), tz=TZ_MONTERREY),
             Destination("BOXUCANX", ("BOX UP",), tz=TZ_MONTERREY),
             Destination("CORRSAJA", ("CORRUGADOS HEAVY BOX SAN ISIDRO",), tz=TZ_MX_CENTRAL),
+            # Ops 2026-12-07 (Magaly, load 0355252): the Santa Cruz de las Flores, JA
+            # site. Its 'SA DE CV' Tlajomulco namesake is another location — not added.
+            Destination("CORRSAJ1", ("CORRUGADOS HEAVY BOX SA",), tz=TZ_MX_CENTRAL),
             Destination("EMPASAN1", ("EMPAQUES CARMA",), tz=TZ_MONTERREY),
             # Ops 2026-10-20: ALTOSAJA is Empaques Cartones y Suministros (San Pedro
             # Tlaquepaque), NOT Alta; both Alta Transformacion sites go in LAREDO.
