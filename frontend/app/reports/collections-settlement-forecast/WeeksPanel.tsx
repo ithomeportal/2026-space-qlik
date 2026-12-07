@@ -1,6 +1,6 @@
 "use client"
 
-import { Loader2 } from "lucide-react"
+import { AlertTriangle, Loader2 } from "lucide-react"
 import {
   Bar,
   CartesianGrid,
@@ -16,11 +16,11 @@ import {
   fmtDay,
   fmtUsd,
   fmtUsdCompact,
-  signTone,
   useWeeks,
-  weekLabel,
   type WeekRow,
+  type WeeksMeta,
 } from "@/lib/collections-settlement-forecast-api"
+import { CashflowTable } from "./CashflowTable"
 import { ErrorBox } from "./ThisWeekPanel"
 
 function Chart({ rows }: { rows: WeekRow[] }) {
@@ -48,15 +48,37 @@ function Chart({ rows }: { rows: WeekRow[] }) {
   )
 }
 
-const BASIS_TIP: Record<string, string> = {
-  "run-rate": "After McLeod's last scheduled pay run — Bruce's 3-week average",
-  scheduled: "McLeod's Friday settlement pay run",
+function Gaps({ gaps }: { gaps: string[] }) {
+  if (!gaps.length) return null
+  return (
+    <div className="rounded-lg border border-[#FDE68A] bg-[#FFFBEB] p-3 text-xs text-[#92400E]">
+      <div className="mb-1 flex items-center gap-1 font-semibold">
+        <AlertTriangle className="h-3.5 w-3.5" /> Some figures are unknown (shown as —, never $0)
+      </div>
+      <ul className="list-disc space-y-0.5 pl-5">{gaps.map((g) => <li key={g}>{g}</li>)}</ul>
+    </div>
+  )
 }
 
-function Basis({ v }: { v: string | null }) {
-  if (!v) return <span>—</span>
-  const tone = v === "run-rate" ? "bg-[#FEF3C7] text-[#92400E]" : "bg-[#F3F4F6] text-[#4B5563]"
-  return <span className={`rounded px-1.5 py-0.5 text-[10px] ${tone}`} title={BASIS_TIP[v]}>{v}</span>
+function Notes({ m }: { m: WeeksMeta }) {
+  return (
+    <div className="space-y-1 text-[11px] text-[#6B7280]">
+      <p>
+        <b>Cash In</b> = Promise to Pay + Other Incomes + Other Cash In. <b>Cash Out</b> = Settlements + Accounts
+        Payable + Payroll + Loans + Shareholder Distribution + SEEK Loan + Analysis Charge + Allie &amp; Ollie + Other
+        Cash Out. <b>Net</b> = Cash In − Cash Out; <b>Cumulative</b> = running Net from this week.
+        <b> Projected</b> (everything paid on its due date) is a reference column and never enters Net.
+      </p>
+      <p>
+        Every Monday the week&apos;s Projected, Promise to Pay, Settlements and AP are locked (lock icon) and no longer move as
+        invoices are paid; locked past weeks are listed above this week. P&amp;L Sandbox lines use the month&apos;s
+        Sdb; a month without a Sandbox entry yet carries the last entered month (<sup>c</sup>). AP excludes vendors
+        projected from the Sandbox ({m.ap_excluded_vendor_codes.join(", ")}). Settlements McLeod schedules beyond
+        its weekly buckets ({fmtUsd(m.settlements_unplaced)}) are not placed in a week. This week&apos;s committed
+        basis (Daniela) is {fmtUsd(m.this_week_committed_in)}; typical collected week {fmtUsd(m.typical_week)}.
+      </p>
+    </div>
+  )
 }
 
 export function WeeksPanel() {
@@ -73,51 +95,10 @@ export function WeeksPanel() {
   const m = data.meta
   return (
     <div className="space-y-4">
-      <Chart rows={rows} />
-      <div className="overflow-x-auto rounded-xl border border-[#E5E7EB] bg-white shadow-sm">
-        <table className="w-full text-xs">
-          <thead className="bg-[#F9FAFB] text-[#6B7280]">
-            <tr>
-              <th className="px-3 py-1.5 text-left">Week (Sat – Fri)</th>
-              <th className="px-3 py-1.5 text-right" title="Bruce's expected collections">Cash in</th>
-              <th className="px-3 py-1.5 text-right" title="Part of cash in from customers' 3-week run-rate (loads not shipped yet)">of which run-rate</th>
-              <th className="px-3 py-1.5 text-right" title="Open AR due by invoice terms that week; this week = committed basis">Due by terms</th>
-              <th className="px-3 py-1.5 text-right">Settlements</th>
-              <th className="px-3 py-1.5 text-left">Basis</th>
-              <th className="px-3 py-1.5 text-right">Vendor AP</th>
-              <th className="px-3 py-1.5 text-right">Cash out</th>
-              <th className="px-3 py-1.5 text-right">Net</th>
-              <th className="px-3 py-1.5 text-right">Cumulative</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.week_start} className={`border-t border-[#F3F4F6] ${r.week_offset === 0 ? "bg-[#EFF6FF]" : ""}`}>
-                <td className="px-3 py-1.5">
-                  {weekLabel(r.week_start, r.week_end)}
-                  {r.week_offset === 0 && <span className="ml-1 text-[10px] text-[#1D4ED8]">this week</span>}
-                </td>
-                <td className="px-3 py-1.5 text-right tabular-nums">{fmtUsd(r.cash_in)}</td>
-                <td className="px-3 py-1.5 text-right tabular-nums text-[#92400E]">{r.in_run_rate ? fmtUsd(r.in_run_rate) : ""}</td>
-                <td className="px-3 py-1.5 text-right tabular-nums text-[#6B7280]">{fmtUsd(r.in_due_terms)}</td>
-                <td className="px-3 py-1.5 text-right tabular-nums">{fmtUsd(r.settlements)}</td>
-                <td className="px-3 py-1.5"><Basis v={r.out_basis} /></td>
-                <td className="px-3 py-1.5 text-right tabular-nums">{fmtUsd(r.ap)}</td>
-                <td className="px-3 py-1.5 text-right tabular-nums">{fmtUsd(r.cash_out)}</td>
-                <td className={`px-3 py-1.5 text-right font-semibold tabular-nums ${signTone(r.net)}`}>{fmtUsd(r.net)}</td>
-                <td className={`px-3 py-1.5 text-right tabular-nums ${signTone(r.cumulative)}`}>{fmtUsd(r.cumulative)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <p className="text-[11px] text-[#6B7280]">
-        Cash in is Bruce&apos;s EXPECTED basis: shipped revenue on bill date + each customer&apos;s average days to
-        pay; weeks whose loads have not shipped take the customer&apos;s 3-week run-rate. This week&apos;s committed
-        basis is {fmtUsd(m.this_week_committed_in)}; typical collected week {fmtUsd(m.typical_week)}. Settlements
-        McLeod schedules beyond its weekly buckets ({fmtUsd(m.settlements_unplaced)}) are not placed in a week.
-        Payroll, loans and other recurring obligations are not included.
-      </p>
+      <Chart rows={rows.filter((r) => !r.history)} />
+      <Gaps gaps={m.gaps ?? []} />
+      <CashflowTable rows={rows} adjustableFrom={m.adjustable_from} adjustableTo={m.adjustable_to} />
+      <Notes m={m} />
     </div>
   )
 }

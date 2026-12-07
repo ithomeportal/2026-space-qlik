@@ -133,6 +133,14 @@ class Sources:
     settlements_snapshot: Optional[date] = None
     ap: Optional[list[Dated]] = None
     ap_snapshot: Optional[date] = None
+    #: 2026-12-07 cash-flow table: AP without the vendors projected from the
+    #: P&L Sandbox (``cash_forecast_sources.AP_CASHFLOW_EXCLUDED_CODES``).
+    ap_cashflow: Optional[list[Dated]] = None
+    #: This week's receipts by the paid order's due date (None = no due date):
+    #: the Weekly Review "Projected" add-back (UNLK-Financial §17).
+    due_week_receipts: Optional[list[Dated]] = None
+    #: Open promise-to-pay per order: earliest promised date (AR follow-ups).
+    promises: Optional[dict[str, date]] = None
     errors: list[str] = field(default_factory=list)
 
     @property

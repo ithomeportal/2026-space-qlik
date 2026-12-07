@@ -22,6 +22,10 @@ from app.services.cash_forecast_weeks import compute_all
 
 logger = logging.getLogger(__name__)
 
+#: Readers used only by the Cash Flow table — a failure there must not mark
+#: the accuracy snapshot partial.
+CASHFLOW_ONLY_SOURCES = frozenset({"ap_cashflow", "due_week_receipts", "promises_to_pay"})
+
 SNAPSHOT_DDL = """
 CREATE TABLE IF NOT EXISTS cash_forecast_snapshot (
   snapshot_date  DATE          NOT NULL,
@@ -96,7 +100,8 @@ async def capture_forecast_snapshot(hub_pool, financial_pool, gold_pool, today: 
     result = compute_all(src, HORIZON_WEEKS)
     if all(r["cash_in"] is None and r["settlements"] is None for r in result["rows"]):
         raise RuntimeError(f"cash forecast snapshot: no source readable ({', '.join(src.errors)})")
-    complete = not src.errors
+    # The Cash Flow table's own sources (2026-12-07) feed nothing stored here.
+    complete = not (set(src.errors) - CASHFLOW_ONLY_SOURCES)
     rows = snapshot_rows(today, result, complete)
     async with hub_pool.acquire() as conn:
         async with conn.transaction():

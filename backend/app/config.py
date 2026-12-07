@@ -48,6 +48,13 @@ class Settings(BaseSettings):
     # bodies, no suppression list). Sales-Bot Performance report only; unset =
     # that report 503s, nothing else. Never derived from another URL.
     SALES_AGENT_DATABASE_URL: str = ""
+    # UNLK-Financial API (HTTPS) for the Collections Settlement Forecast's P&L
+    # Sandbox lines (request 2026-12-07): base URL ending in /api/v1, and the
+    # scoped read-only key sent as X-Space-Service-Key (= UNLK
+    # SPACE_CASHFLOW_API_KEY; opens GET /pnl-sandbox/cash-lines ONLY). Unset =
+    # the Sandbox columns read as unknown ("—"), nothing else breaks.
+    UNLK_API_URL: str = ""
+    UNLK_SPACE_API_KEY: str = ""
     RESEND_API_KEY: str = ""
     ALLOWED_ORIGINS: str = "http://localhost:3000"
     TIMEOFF_DATABASE_URL: str = ""

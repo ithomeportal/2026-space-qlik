@@ -235,6 +235,49 @@ async def _startup_cash_forecast_catchup():
         pass
 
 
+async def _scheduled_cash_forecast_lock():
+    """Background job: lock this week's cash-flow baseline (Mon–Fri 07:30 CST).
+
+    Request 2026-12-07: every Monday the week's Projected, Promise to Pay,
+    Settlements and AP are captured once and never overwritten. 07:30 = after
+    UNLK-Financial's 06:30 CT AR/AP sync; Tue–Fri runs only catch up a missed
+    Monday (a lock that exists is a no-op).
+
+    ⚠ Logs AND re-raises (cron-job-debug §5): an unknown locked field raises so
+    the run reads as FAILED and the next day retries.
+    """
+    from app.clock import cst_today
+    from app.services.cash_forecast_table import capture_week_lock
+
+    try:
+        result = await capture_week_lock(
+            getattr(app.state, "pool", None),
+            getattr(app.state, "financial_pool", None),
+            getattr(app.state, "savings_pool", None),
+            cst_today(),
+        )
+        logger.info(f"Cash forecast week lock: {result}")
+        from app.routers.collections_settlement_forecast import invalidate_cache
+
+        invalidate_cache()  # the lock icon shows at once, not after the 60 s cache
+    except Exception as e:
+        logger.error(f"Cash forecast week lock FAILED: {e}", exc_info=True)
+        raise
+
+
+async def _startup_cash_forecast_lock_catchup():
+    """Fire-and-forget: a deploy after Mon–Fri 07:30 CST still locks the week."""
+    from app.clock import cst_now
+
+    try:
+        now = cst_now()
+        if now.weekday() > 4 or (now.hour, now.minute) < (7, 30):
+            return
+        await _scheduled_cash_forecast_lock()
+    except Exception:  # noqa: BLE001 — logged inside; the next 07:30 run retries
+        pass
+
+
 async def _refresh_customer_lifespan_teams():
     """Customer → team of its latest v4 load. Logs AND re-raises (cron-job-debug §5)."""
     from app.routers.customer_lifespan import invalidate_cache
@@ -1518,6 +1561,18 @@ async def lifespan(app: FastAPI):
 
             await app.state.pool.execute(SNAPSHOT_DDL)
 
+            # Cash Flow table (request 2026-12-07): Finance's manual adjustments
+            # + the Monday week locks. Own try each: a failed CREATE costs only
+            # that column / the history, never the hub pool.
+            from app.services.cash_forecast_store import ADJUSTMENT_DDL, LOCK_DDL
+
+            for _name, _ddl in (("cash_forecast_adjustment", ADJUSTMENT_DDL),
+                                ("cash_forecast_week_lock", LOCK_DDL)):
+                try:
+                    await app.state.pool.execute(_ddl)
+                except Exception as e:
+                    logger.warning(f"{_name} DDL failed: {type(e).__name__}: {e}")
+
             # Ops Portal "By Lane" Origin/Dest Rejection % (Bruno 2026-10-16
             # R6) — portal-owned 24 h cache of SONAR coverage-guide readings.
             # SONAR's 100 req/min is ACCOUNT-WIDE (shared with the quoting
@@ -1933,6 +1988,17 @@ async def lifespan(app: FastAPI):
         _catchup = asyncio.create_task(_startup_cash_forecast_catchup())
         _BACKGROUND_TASKS.add(_catchup)
         _catchup.add_done_callback(_BACKGROUND_TASKS.discard)
+        # Monday lock of the week's cash-flow baseline (request 2026-12-07).
+        scheduler.add_job(
+            _scheduled_cash_forecast_lock,
+            CronTrigger(day_of_week="mon-fri", hour=7, minute=30, timezone="America/Chicago"),
+            id="weekly_cash_forecast_lock",
+            name="Lock the week's cash-flow baseline (Monday; Tue-Fri catch-up)",
+            replace_existing=True,
+        )
+        _lock_catchup = asyncio.create_task(_startup_cash_forecast_lock_catchup())
+        _BACKGROUND_TASKS.add(_lock_catchup)
+        _lock_catchup.add_done_callback(_BACKGROUND_TASKS.discard)
     else:
         logger.warning(
             "Cash forecast snapshot NOT scheduled — FINANCIAL_DATABASE_URL unset; "
@@ -2293,6 +2359,7 @@ async def lifespan(app: FastAPI):
         "daily_attrition_pipedrive": "Attrition → Pipedrive reactivation deals, 04:00 CST",
         "daily_attrition_pipedrive_watch": "Attrition → Pipedrive did-not-run alert, 05:00 CST",
         "daily_cash_forecast_snapshot": "Collections Settlement Forecast history, 06:30 CST",
+        "weekly_cash_forecast_lock": "Cash-flow week lock, Mon 07:30 CST (Tue-Fri catch-up)",
         "hourly_customer_lifespan_sync": "Customer Lifespan v4 mirror (TMS + TMS3) + workbook check, hourly :35",
         "hourly_customer_lifespan_owners": "Customer Lifespan Pipedrive deal owners, hourly :20",
     }

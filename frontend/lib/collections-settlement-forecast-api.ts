@@ -1,7 +1,8 @@
 "use client"
 
-import { keepPreviousData, useQuery } from "@tanstack/react-query"
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { parseLocalDate } from "@/lib/local-date"
+import { mutationErrorToast, mutationSuccessToast } from "@/lib/mutation-error"
 
 // Collections Settlement Forecast (request 2026-10-27). Definitions live in
 // backend/app/services/cash_forecast*.py — this file only fetches and formats.
@@ -52,25 +53,66 @@ export interface ThisWeek {
   net: { committed: number | null; expected: number | null }
 }
 
-export interface WeekRow {
+/** One Manual Adjustment line (amount + description) — Finance-entered, hub-stored. */
+export interface AdjustmentItem {
+  id: number
+  week_start: string
+  direction: "in" | "out"
+  amount: number
+  description: string
+  created_by: string
+  created_at: string | null
+}
+
+/** A P&L Sandbox line placed in the week (hover detail). */
+export interface PnlItem {
+  concept: string
+  date: string
+  amount: number | null
+  carried: boolean
+  basis: string
+}
+
+export const CASH_IN_COLUMNS = ["ramp_rewards", "cd_interest", "aircraft", "sweep"] as const
+export const CASH_OUT_COLUMNS = [
+  "payroll", "loans", "shareholder_distribution", "seek_loan", "analysis_charge", "allie_ollie",
+] as const
+export type PnlColumn = (typeof CASH_IN_COLUMNS)[number] | (typeof CASH_OUT_COLUMNS)[number]
+
+/** The Cash Flow table row (request 2026-12-07). `history` rows are locked past weeks. */
+export type WeekRow = {
   week_offset: number
   week_start: string
   week_end: string
+  history: boolean
+  locked: boolean
+  locked_at: string | null
+  projected: number | null
+  promise_to_pay: number | null
+  other_incomes: number | null
+  manual_in: number | null
+  manual_in_items: AdjustmentItem[]
   cash_in: number | null
-  in_run_rate: number | null
-  in_due_terms: number | null
   settlements: number | null
-  out_basis: "scheduled" | "run-rate" | null
+  out_basis: "scheduled" | "run-rate" | "locked" | null
   ap: number | null
+  manual_out: number | null
+  manual_out_items: AdjustmentItem[]
   cash_out: number | null
   net: number | null
   cumulative: number | null
-}
+  detail?: Record<PnlColumn, { carried: boolean; items: PnlItem[] }>
+} & Record<PnlColumn, number | null>
 
 export interface WeeksMeta {
   this_week_committed_in: number | null
   typical_week: number | null
   settlements_unplaced: number | null
+  gaps: string[]
+  this_week_locked: boolean
+  ap_excluded_vendor_codes: string[]
+  adjustable_from: string
+  adjustable_to: string
 }
 
 export interface CustomerRow {
@@ -141,6 +183,51 @@ export const useWeeks = () => useSection<Envelope<WeekRow[], WeeksMeta>>("weeks"
 export const useByCustomer = () => useSection<Envelope<CustomerRow[], { total: number }>>("by-customer")
 export const useAccuracy = () =>
   useSection<Envelope<AccuracyRow[], { first_snapshot: string | null }>>("accuracy")
+
+// ---------------------------------------------------------------- adjustments
+
+export interface AdjustmentInput {
+  week_start: string
+  direction: "in" | "out"
+  amount: number
+  description: string
+}
+
+async function apiSend(path: string, method: "POST" | "DELETE", body?: unknown): Promise<void> {
+  const res = await fetch(`/api/proxy/${BASE}/${path}`, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  if (!res.ok) {
+    let detail = ""
+    try {
+      const j = await res.json()
+      detail = typeof j?.detail === "string" ? j.detail : ""
+    } catch {
+      detail = ""
+    }
+    throw new Error(detail || `API error: ${res.status}`)
+  }
+}
+
+function useAdjustmentMutation<V>(fn: (v: V) => Promise<void>, ok: string, action: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["collections-settlement-forecast", "weeks"] })
+      mutationSuccessToast(ok)()
+    },
+    onError: mutationErrorToast(action),
+  })
+}
+
+export const useAddAdjustment = () =>
+  useAdjustmentMutation((v: AdjustmentInput) => apiSend("adjustments", "POST", v), "Adjustment added", "Add adjustment")
+
+export const useDeleteAdjustment = () =>
+  useAdjustmentMutation((id: number) => apiSend(`adjustments/${id}`, "DELETE"), "Adjustment removed", "Remove adjustment")
 
 // ---------------------------------------------------------------- formatting
 

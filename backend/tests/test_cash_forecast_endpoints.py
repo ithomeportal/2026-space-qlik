@@ -19,6 +19,7 @@ from app.routers import collections_settlement_forecast as rt
 from app.services import cash_forecast as cf
 from app.services import cash_forecast_snapshot as snap
 from app.services import cash_forecast_sources as cs
+from app.services import cash_forecast_unlk as cu
 
 TODAY = date(2026, 10, 26)
 WEEK = cf.finance_week(TODAY)
@@ -62,6 +63,13 @@ class _Pool:
                         {"customer_id": "C3", "customer_name": "Cust 3",
                          "base_date": WEEK.start - timedelta(days=16), "revenue": 70}],
             "shipped_fresh": datetime(2026, 10, 26, 16, 47),
+            # 2026-12-07 Cash Flow table sources.
+            "ap_cashflow": [{"due_date": WEEK.end + timedelta(days=1), "amount": 30, "items": 2, "coded": 2},
+                            {"due_date": None, "amount": 5, "items": 1, "coded": 1}],
+            "due_week_receipts": [{"due_date": WEEK.start + timedelta(days=10), "collected": 100},
+                                  {"due_date": None, "collected": 150}],
+            "promises": [{"order_id": "A", "promise_date": WEEK.start + timedelta(days=8)},
+                         {"order_id": "Z", "promise_date": WEEK.start}],
         }[name]
 
     async def fetch(self, sql, *params):
@@ -94,7 +102,9 @@ class _Req:
 @pytest.fixture(autouse=True)
 def _frozen(monkeypatch):
     monkeypatch.setattr(rt, "cst_today", lambda: TODAY)
+    monkeypatch.setattr(cu, "configured", lambda: False)  # no UNLK HTTPS in unit tests
     rt._cache.clear()
+    rt._table_cache.clear()
 
 
 @pytest.mark.asyncio
@@ -154,9 +164,17 @@ async def test_missing_gold_pool_blanks_only_the_expected_basis():
 async def test_weeks_by_customer_sources_payloads():
     pool = _fin()
     weeks = await rt.weeks(_Req(pool), USER)
-    assert len(weeks["data"]) == cf.HORIZON_WEEKS
+    assert len(weeks["data"]) == cf.HORIZON_WEEKS          # no hub ⇒ no locked history rows
     assert weeks["meta"]["settlements_unplaced"] == 123.0
-    assert weeks["data"][0]["in_due_terms"] == 1_500.0
+    w0, w1 = weeks["data"][0], weeks["data"][1]
+    assert w0["projected"] == 1_650.0                       # 1,000 + 500 past due + 150 no-due-date cash
+    assert w1["projected"] == 100.0                         # cash on an order due next week
+    assert w0["promise_to_pay"] == 0.0 and w1["promise_to_pay"] == 1_000.0   # Z is not open AR
+    assert w0["ap"] == 30.0 and w0["settlements"] == 900.0
+    assert w0["payroll"] is None and w0["cash_in"] is None and w0["net"] is None   # Sandbox unknown ≠ $0
+    assert w0["manual_in"] is None                          # hub missing ⇒ unknown
+    assert any("Sandbox" in g for g in weeks["meta"]["gaps"])
+    assert weeks["meta"]["this_week_committed_in"] == 1_500.0
     cust = await rt.by_customer(_Req(pool), USER)
     assert cust["meta"]["total"] == len(cust["data"]) == 3
     assert {r["customer_name"] for r in cust["data"]} == {"Cust 1", "Cust 2", "Cust 3"}
@@ -264,6 +282,7 @@ def test_router_registered_gated_and_job_rostered():
     src = _main_src()
     assert "app.include_router(collections_settlement_forecast.router" in src
     assert 'id="daily_cash_forecast_snapshot"' in src and '"daily_cash_forecast_snapshot":' in src
+    assert 'id="weekly_cash_forecast_lock"' in src and '"weekly_cash_forecast_lock":' in src
     tree = ast.parse((ROOT / "app" / "routers" / "collections_settlement_forecast.py").read_text())
     endpoints = [n for n in tree.body if isinstance(n, ast.AsyncFunctionDef)
                  and any("router.get" in ast.unparse(d) for d in n.decorator_list)]
@@ -272,10 +291,10 @@ def test_router_registered_gated_and_job_rostered():
         assert "require_report_access(REPORT_KEY)" in ast.unparse(fn.args)
 
 
-def test_scheduled_job_reraises():
+@pytest.mark.parametrize("job", ["_scheduled_cash_forecast_snapshot", "_scheduled_cash_forecast_lock"])
+def test_scheduled_job_reraises(job):
     tree = ast.parse(_main_src())
-    fn = next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef)
-              and n.name == "_scheduled_cash_forecast_snapshot")
+    fn = next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == job)
     assert any(isinstance(n, ast.Raise) for n in ast.walk(fn))
 
 
@@ -308,6 +327,8 @@ async def test_live_every_financial_statement_runs_under_the_real_role():
                     "receipts_weekly": ("TMS", WEEK.start - timedelta(weeks=13), WEEK.end),
                     "receipts_by_order": ("TMS", WEEK.start, WEEK.end),
                     "receipts_checked": (cs.RECEIPTS_CHECK_JOB_ID,),
+                    "due_week_receipts": ("TMS", WEEK.start, WEEK.end),
+                    "promises": ("TMS",),
                 }.get(name, ())
                 await conn.fetch(sql, *params)
     finally:

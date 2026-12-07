@@ -15,6 +15,8 @@ and a failed read is ``None`` (unknown), never $0.
 | receipts last read      | sync_job_runs (financial)               | intraday reconcile audit  |
 | carrier settlements     | payment_schedules (financial)           | Settlement Projections    |
 | vendor AP               | ap_reports (financial)                  | Accounts Payable          |
+| receipts by due week    | cash_receipts + ar_order_due_week       | Weekly Review "Projected" |
+| promise to pay          | ar_collection_followups (financial)     | Weekly Review "Promise"   |
 | shipped revenue         | mcleod_gld_budget_report_v4 (gold)      | — (Bruce's sheet)         |
 
 ⚠ UNILINK US (TMS) only — Mexico has no forecast feed. The intercompany
@@ -147,6 +149,57 @@ SHIPPED_SQL = """
 
 SHIPPED_FRESH_SQL = "SELECT MAX(updated_dt) FROM mcleod_gld_budget_report_v4"
 
+#: Request 2026-12-07: vendors whose payments the cash-flow table projects from
+#: the P&L Sandbox (posted to AP only on/just before the payment day) — their
+#: AP invoices are excluded from the AP column so nothing is counted twice.
+#: McLeod vendor CODES (UNLK ``ap_reports.vendor_code``, added the same day).
+AP_CASHFLOW_EXCLUDED_CODES = (
+    "HUMANSMX", "ADPPAYNA", "ERICKMTX", "ALLIEOTX", "BMWGROUP", "BALBOACA", "LEARJENA",
+    "LAMBOPAY", "LEAFBACT", "TXPBRAM1", "MENDOZAI", "SECURITX", "PROSPETX",
+)
+_AP_CODE_EXCL = _sql_list(AP_CASHFLOW_EXCLUDED_CODES)
+
+# Its own statement: if UNLK's vendor_code column is missing, only the cash-flow
+# AP column goes unknown — the This Week tab keeps its AP.
+AP_CASHFLOW_SQL = f"""
+    SELECT due_date,
+           COALESCE(SUM(COALESCE(balance_usd, balance))
+                    FILTER (WHERE UPPER(TRIM(COALESCE(vendor_code, ''))) NOT IN ({_AP_CODE_EXCL})), 0)
+             AS amount,
+           COUNT(*) AS items, COUNT(vendor_code) AS coded
+      FROM ap_reports
+     WHERE snapshot_date = (SELECT MAX(snapshot_date) FROM ap_reports)
+       AND UPPER(TRIM(COALESCE(vendor_name, ''))) NOT IN ({_AP_EXCL})
+     GROUP BY due_date
+"""
+
+# Weekly Review "Projected" add-back (UNLK-Financial ar_collections_repository
+# ``_get_weekly_actual_by_due_week``): this week's receipts on the due date of
+# the order they paid; no due date ⇒ NULL ⇒ the current week.
+DUE_WEEK_RECEIPTS_SQL = f"""
+    SELECT d.customer_payment_date AS due_date, -SUM(cr.amount) AS collected
+      FROM cash_receipts cr
+      LEFT JOIN ar_order_due_week d
+        ON TRIM(d.order_id) = TRIM(cr.order_id) AND TRIM(d.company_id) = TRIM(cr.company_id)
+     WHERE TRIM(cr.company_id) = $1
+       AND cr.gl_dist_date BETWEEN $2 AND $3
+       AND cr.customer_code NOT IN ({_AR_EXCL})
+     GROUP BY 1
+    HAVING -SUM(cr.amount) <> 0
+"""
+
+# Weekly Review "Promise to pay" (UNLK-Financial engine ``buildPromisedIndex``):
+# open order-level promise_to_pay follow-ups, earliest promised date per order.
+# ``due_at`` is a naive Central-time timestamp ⇒ its date part is the CT date.
+PROMISES_SQL = """
+    SELECT TRIM(order_id) AS order_id, MIN(due_at)::date AS promise_date
+      FROM ar_collection_followups
+     WHERE TRIM(company_id) = $1
+       AND kind = 'promise_to_pay' AND status = 'open'
+       AND order_id IS NOT NULL AND TRIM(order_id) <> ''
+     GROUP BY 1
+"""
+
 FINANCIAL_STATEMENTS = {
     "ar_orders": AR_ORDERS_SQL,
     "directory": DIRECTORY_SQL,
@@ -156,6 +209,9 @@ FINANCIAL_STATEMENTS = {
     "settlements": SETTLEMENTS_SQL,
     "settlements_future": SETTLEMENTS_FUTURE_SQL,
     "ap": AP_SQL,
+    "ap_cashflow": AP_CASHFLOW_SQL,
+    "due_week_receipts": DUE_WEEK_RECEIPTS_SQL,
+    "promises": PROMISES_SQL,
 }
 GOLD_STATEMENTS = {"shipped": SHIPPED_SQL, "shipped_fresh": SHIPPED_FRESH_SQL}
 
@@ -239,6 +295,27 @@ async def _read_ap(pool, src: Sources) -> None:
     src.ap_snapshot = max((r["snap"] for r in rows if r["snap"]), default=None)
 
 
+async def _read_ap_cashflow(pool, src: Sources) -> None:
+    rows = await pool.fetch(AP_CASHFLOW_SQL)
+    uncoded = sum(int(r["items"]) - int(r["coded"]) for r in rows)
+    if uncoded:
+        # A voucher without a vendor code cannot be tested against the exclusion
+        # list; if it is payroll it would double count ⇒ unknown, not a guess.
+        raise RuntimeError(f"ap_reports.vendor_code missing on {uncoded} voucher(s) — exclusion unavailable")
+    src.ap_cashflow = [Dated(when=r["due_date"], amount=_f(r["amount"]), count=int(r["items"]))
+                       for r in rows]
+
+
+async def _read_due_week_receipts(pool, src: Sources) -> None:
+    rows = await pool.fetch(DUE_WEEK_RECEIPTS_SQL, COMPANY_ID, src.week.start, src.week.end)
+    src.due_week_receipts = [Dated(when=r["due_date"], amount=_f(r["collected"])) for r in rows]
+
+
+async def _read_promises(pool, src: Sources) -> None:
+    rows = await pool.fetch(PROMISES_SQL, COMPANY_ID)
+    src.promises = {r["order_id"]: r["promise_date"] for r in rows if r["promise_date"]}
+
+
 async def _read_shipped(gold, src: Sources) -> None:
     if gold is None:
         raise RuntimeError("gold datalake pool not configured")
@@ -257,6 +334,9 @@ FINANCIAL_READERS = (
     ("receipts_checked", _read_receipts_checked),
     ("settlements", _read_settlements),
     ("ap", _read_ap),
+    ("ap_cashflow", _read_ap_cashflow),
+    ("due_week_receipts", _read_due_week_receipts),
+    ("promises_to_pay", _read_promises),
 )
 
 
