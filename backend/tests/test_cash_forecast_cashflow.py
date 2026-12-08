@@ -243,7 +243,8 @@ def test_lock_overrides_live_values_and_history_keeps_its_row():
 
 def test_ap_cashflow_sql_excludes_every_pdf_vendor_code():
     for code in ("HUMANSMX", "ADPPAYNA", "ERICKMTX", "ALLIEOTX", "BMWGROUP", "BALBOACA", "LEARJENA",
-                 "LAMBOPAY", "LEAFBACT", "TXPBRAM1", "MENDOZAI", "SECURITX", "PROSPETX"):
+                 "LAMBOPAY", "LEAFBACT", "TXPBRAM1", "MENDOZAI", "SECURITX", "PROSPETX",
+                 "AETNAINC"):  # AETNAINC: Finance confirmed 2026-12-08 (6100-03 payroll)
         assert f"'{code}'" in cs.AP_CASHFLOW_SQL
     assert cs.FINANCIAL_STATEMENTS["promises"] == cs.PROMISES_SQL
     assert "kind = 'promise_to_pay' AND status = 'open'" in cs.PROMISES_SQL

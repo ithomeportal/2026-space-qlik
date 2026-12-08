@@ -153,9 +153,10 @@ SHIPPED_FRESH_SQL = "SELECT MAX(updated_dt) FROM mcleod_gld_budget_report_v4"
 #: the P&L Sandbox (posted to AP only on/just before the payment day) — their
 #: AP invoices are excluded from the AP column so nothing is counted twice.
 #: McLeod vendor CODES (UNLK ``ap_reports.vendor_code``, added the same day).
+#: AETNAINC (medical, payroll 6100-03) added 2026-12-08 on Finance's confirmation.
 AP_CASHFLOW_EXCLUDED_CODES = (
     "HUMANSMX", "ADPPAYNA", "ERICKMTX", "ALLIEOTX", "BMWGROUP", "BALBOACA", "LEARJENA",
-    "LAMBOPAY", "LEAFBACT", "TXPBRAM1", "MENDOZAI", "SECURITX", "PROSPETX",
+    "LAMBOPAY", "LEAFBACT", "TXPBRAM1", "MENDOZAI", "SECURITX", "PROSPETX", "AETNAINC",
 )
 _AP_CODE_EXCL = _sql_list(AP_CASHFLOW_EXCLUDED_CODES)
 
