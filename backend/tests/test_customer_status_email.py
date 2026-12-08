@@ -63,7 +63,8 @@ def test_every_template_destination_code_is_configured():
         "pca-laredo": {"ALDETLJA", "ASCMAPNX", "BOXUCANX", "CORRSAJA", "EMPASAN1", "ALTOSAJA",
                        "IECEMON1", "INNOSANX", "NEFAZAJA", "PARQTLJA",
                        "ALTATLJ1", "ALTAGUJA",  # Ops 2026-10-20
-                       "CORRSAJ1"},  # Ops 2026-12-07
+                       "CORRSAJ1",  # Ops 2026-12-07
+                       "ALPIGUJA"},  # Ops 2026-12-08
         "pca-el-paso": {"ABMAJUCI", "DIGSJUCI", "NEFAJUCH", "TECNCHCI", "PCAEELTX"},
         "pca-reynosa": {"REYNOSA", "REGIRITM", "AGEBRETM", "WOORRETM"},
     }
@@ -98,9 +99,11 @@ def test_a_name_match_beats_the_reynosa_city_rule():
 
 
 def test_unlisted_consignees_stay_out():
-    """Decision 2026-10-20: only the template's codes — no siblings added."""
+    """Decision 2026-10-20: only the template's codes — no siblings added.
+    A sibling joins only on an Ops request (ALPI CORRUGADOS did, 2026-12-08 —
+    see test_ops_request_2026_12_08_alpi_corrugados_in_laredo)."""
     laredo = config.REPORTS_BY_KEY["pca-laredo"]
-    for name, city in (("ALPI CORRUGADOS", "GUADALAJARA, JA"), ("IEC", "SAN NICOLAS, NX"),
+    for name, city in (("BANA BOX", "GUADALAJARA, JA"), ("IEC", "SAN NICOLAS, NX"),
                        ("Nefab Packaging Ciudad Juarez", "JUAREZ, CH")):
         assert config.match_destination(laredo, name, city) is None
         assert config.match_destination(EL_PASO, name, city) is None
@@ -901,6 +904,24 @@ def test_ops_request_2026_12_07_heavy_box_santa_cruz_in_laredo():
     for other in config.REPORTS:
         if other.key != "pca-laredo":
             assert m(other, "Corrugados Heavy Box SA", "SANTA CRUZ DE LAS FLORES, JA") is None
+
+
+def test_ops_request_2026_12_08_alpi_corrugados_in_laredo():
+    """Magaly 2026-12-08: ALPIGUJA Alpi Corrugados (Guadalajara, JA; load
+    0355725, 46 CENTRATX orders since 07-14 matched no report) joins LAREDO.
+    The Tlajomulco 'PARQUE ADVANCE AEROPUERTO/ ALPI CORR' site stays PARQTLJA —
+    two locations, two codes, never merged."""
+    laredo = config.REPORTS_BY_KEY["pca-laredo"]
+    m = config.match_destination
+    dest = m(laredo, "ALPI CORRUGADOS", "GUADALAJARA, JA")
+    assert dest.code == "ALPIGUJA"
+    assert dest.tz == config.TZ_MX_CENTRAL
+    assert m(laredo, "Alpi  Corrugados", "GUADALAJARA, JA").code == "ALPIGUJA"
+    assert m(laredo, "PARQUE ADVANCE AEROPUERTO/ ALPI CORR",
+             "TLAJOMULCO DE ZUNIGA, JA").code == "PARQTLJA"
+    for other in config.REPORTS:
+        if other.key != "pca-laredo":
+            assert m(other, "ALPI CORRUGADOS", "GUADALAJARA, JA") is None
 
 
 # ---------------------------------------------------------------------------

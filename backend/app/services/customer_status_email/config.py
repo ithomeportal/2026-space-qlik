@@ -121,6 +121,10 @@ REPORTS: tuple[CustomerReport, ...] = (
             Destination("INNOSANX", ("INNOVACION PACKING AUTOMOTORES",), tz=TZ_MONTERREY),
             Destination("NEFAZAJA", ("NEFAB",), tz=TZ_MX_CENTRAL),
             Destination("PARQTLJA", ("PARQUE ADVANCE AEROPUERTO/ ALPI CORR",), tz=TZ_MX_CENTRAL),
+            # Ops 2026-12-08 (Magaly, load 0355725): the Guadalajara, JA site — 46
+            # CENTRATX orders since 07-14 matched no report. A different location
+            # from PARQTLJA's Tlajomulco 'ALPI CORR' name; keep the two codes apart.
+            Destination("ALPIGUJA", ("ALPI CORRUGADOS",), tz=TZ_MX_CENTRAL),
         ),
         send_hours=SCHEDULE,
         to=_PCA_TEAM,
