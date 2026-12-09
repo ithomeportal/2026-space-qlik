@@ -145,7 +145,7 @@ export const REPORT_OVERLAY: Record<string, ReportOverlay> = {
     related: ["hr-access-doors", "ops-access-doors"],
   },
   "carrier-procurement-access-doors": {
-    kpis: "Carrier Procurement badge punch-ins: on-time vs late % (job-title locked, subset of OPS)",
+    kpis: "Carrier Procurement badge punch-ins: on-time vs late % (own department, split from Operations)",
     related: ["hr-access-doors", "ops-access-doors"],
   },
   "podium-dfw": {

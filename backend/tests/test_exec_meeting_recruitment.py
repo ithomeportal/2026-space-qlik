@@ -203,9 +203,10 @@ def test_department_override_wins_and_is_case_insensitive():
     assert emr.resolve_fs_dept("DFW", "Operations") == "DFW OPERATIONS"
     assert emr.resolve_fs_dept(None, "Operations") == "CORP OPERATIONS"
     # Real override values carry case drift ("Carrier procurement").
-    assert emr.resolve_fs_dept("Carrier procurement", None) == emr.resolve_fs_dept(
-        "Carrier Procurement", None
-    )
+    # It is its own Time-Off department, so exits must land beside its headcount.
+    assert emr.resolve_fs_dept("Carrier procurement", None) == "Carrier Procurement"
+    assert emr.resolve_fs_dept(None, "Carrier Procurement") == "Carrier Procurement"
+    assert emr.normalize_timeoff_dept("Carrier Procurement") == "Carrier Procurement"
     assert emr.resolve_fs_dept(None, None) == emr.UNASSIGNED
 
 

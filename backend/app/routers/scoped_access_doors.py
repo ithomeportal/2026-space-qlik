@@ -8,8 +8,8 @@ numerically comparable and a fix lands once:
   * ``Admin - Access Log Doors``               -> ``dep = 'Admin'``
   * ``OPS - Access Log Doors``                 -> ``dep = 'Operations'``
   * ``Pricing - Access Log Doors``             -> ``dep = 'Pricing'``
-  * ``Carrier Procurement - Access Log Doors`` -> ``jt IN ('Carrier Procurement',
-                                                  'Carrier Procurement Team Leader')``
+  * ``Carrier Procurement - Access Log Doors`` -> ``dep = 'Carrier Procurement'`` or a
+                                                  Carrier Procurement job title
 
 History: DFW (2026-04-28) and Admin (2026-05-07) each began as a hand-written
 ~330-line router; the two were near-verbatim copies differing in one constant.
@@ -419,12 +419,14 @@ pricing_router = build_scoped_access_doors_router(
     scope_label="Pricing",
 )
 
-# Job-title-gated rather than department-gated (Request 6): both titles live in
-# `dep = 'Operations'`, so this report is a strict subset of ops-access-doors.
+# Its own department since 2026-12-09 (Time-Off). `dep` comes from Entra, which
+# on-prem AD feeds, so the job titles stay as a second key: they keep anyone whose
+# AD department still says Operations (such a person is also in ops-access-doors).
 carrier_procurement_router = build_scoped_access_doors_router(
     report_key="carrier-procurement-access-doors",
     gate_sql=(
-        "AND jt IN ('Carrier Procurement', 'Carrier Procurement Team Leader')"
+        "AND (dep = 'Carrier Procurement' OR jt IN ('Carrier Procurement', "
+        "'Carrier Procurement Jr', 'Carrier Procurement Team Leader'))"
     ),
     scope_label="Carrier Procurement",
 )

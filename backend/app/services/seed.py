@@ -214,7 +214,7 @@ CUSTOM_REPORTS = [
         "key": "carrier-procurement-access-doors",  # -> /reports/carrier-procurement-access-doors
         "title": "Carrier Procurement - Access Log Doors",
         "description": "Fingerprint check-in log filtered to the Carrier Procurement team — on-time vs late by employee and day",
-        "note": "Same engine as HR Access Log Doors but server-locked by JOB TITLE, not department: jt IN ('Carrier Procurement','Carrier Procurement Team Leader'). Both titles sit in dep='Operations', so this is a subset of OPS Access Log Doors · source: zk_gld_onlyfingerprint + timeoff_employee",
+        "note": "Same engine as HR Access Log Doors but server-locked to dep='Carrier Procurement' or a Carrier Procurement job title (own department since 2026-12-09, split from Operations) · source: zk_gld_onlyfingerprint + timeoff_employee",
         "category": "Procurement",
         "tags": ["carrier", "procurement", "attendance", "fingerprint", "on-time", "late", "access", "door"],
         "owner_name": "Diego",

@@ -470,7 +470,7 @@ def render_html(*, subject: str, summary: dict, weeks: list[dict], snapshot: dic
         banner,
         _tiles(summary, snapshot, lw),
         _section("BY DIVISION — OPEN POSITIONS & DAYS OPEN",
-                 "CORP = CORP Operations, Admin, Finance, IT, Pricing &middot; DFW = DFW "
+                 "CORP = CORP Operations, Carrier Procurement, Admin, Finance, IT, Pricing &middot; DFW = DFW "
                  "Operations. Days open = days since the role was opened and still not "
                  "filled. Days to fill = hire date &minus; role opened, for this year's hires."),
         _divisions(divisions or [], division_note),

@@ -64,9 +64,9 @@ SCOPE DECISIONS — these are deliberate. Do not "fix" them without re-reading t
    canonicalisation folds label-only variants ("Executive Assistance" /
    "Executive Assistant", "Legal" / "QA & Legal", "HR" / "Human Resources",
    "Finances" / "Finance", "Corp Sales" / "Sales") so ONE filter can drive all
-   panels. Folding changes labels only, never totals. Note the inherited lossy
-   entry: FS "Carrier Procurement" maps to "Other", which discards an HR
-   correction — kept deliberately so exit counts match the Jobs dashboard.
+   panels. Folding changes labels only, never totals. "Carrier Procurement" is
+   its own Time-Off department since 2026-12-09, so FS tickets keep that name
+   (it used to fold into "Other"); the Jobs portal changed the same day.
 """
 
 from __future__ import annotations
@@ -116,8 +116,8 @@ TIMEOFF_DEPT_DISPLAY = {
     "Operations": "CORP OPERATIONS",
 }
 
-# FS subCategory -> display name. Verbatim from the Jobs portal, including the
-# lossy "Carrier Procurement" -> "Other" entry (see docstring note 6).
+# FS subCategory -> display name. Verbatim from the Jobs portal's
+# src/lib/department-groups.ts: change both or neither (docstring note 6).
 FS_TO_TIMEOFF_DEPT = {
     "DFW": "DFW OPERATIONS",
     "Admin": "Admin",
@@ -130,7 +130,7 @@ FS_TO_TIMEOFF_DEPT = {
     "Pricing": "Pricing",
     "IT": "IT",
     "TIS": "IT",
-    "Carrier Procurement": "Other",
+    "Carrier Procurement": "Carrier Procurement",
     "OilTex": "Other",
     "Seek": "Other",
     "U-Capital": "Other",
