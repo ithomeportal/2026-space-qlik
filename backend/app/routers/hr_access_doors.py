@@ -298,6 +298,33 @@ OUT_OF_TIME_DEFINITION = (
 )
 
 
+# One directory row per e-mail (2026-12-10). Three active people also have an old
+# deleted record with another job title; joining both doubled their punches and
+# the page showed either title at random. A record with a department comes first
+# (a blank one would drop the person from every department page; same order as
+# the n8n DFW Attendance and Presence rosters), then the live record. A person
+# whose only record is deleted is KEPT. The IT exclusion reads the chosen record.
+_DIRECTORY_CTE = """
+    directory AS MATERIALIZED (
+        SELECT DISTINCT ON (TRIM(t.email))
+               TRIM(t.email) AS email_key,
+               t.email, t.display_name, t.job_title, t.department
+          FROM public.timeoff_employee t
+         WHERE COALESCE(t.email, '') <> ''
+         ORDER BY TRIM(t.email),
+                  (NULLIF(TRIM(t.department), '') IS NULL),
+                  (t.is_deleted IS TRUE),
+                  (t.account_enabled IS TRUE) DESC,
+                  t.updated_at DESC NULLS LAST,
+                  t.id
+    )"""
+
+# NULL-safe identity of the columns a schedule rule can match on. A row's text
+# form is hashable and keeps NULL apart from ''; `=` on each column would drop
+# the rule of anyone with no job title or department.
+_RULE_KEY = "ROW(k.nm, k.jt, k.dep)::text"
+
+
 def _first_punch_cte(start_placeholder: str, end_placeholder: str) -> str:
     """CTE body (no leading `WITH`) yielding every punch in range, annotated with
     normalized department + job_title + name + team, and the employee's expected
@@ -312,7 +339,8 @@ def _first_punch_cte(start_placeholder: str, end_placeholder: str) -> str:
     """
     before, after = _ARRIVAL_WINDOW
     return f"""
-    punches AS (
+    {_DIRECTORY_CTE},
+    punches AS MATERIALIZED (
         SELECT
             TRIM(z.full_name)                                AS nm,
             lower(btrim(COALESCE(m.email, z.email)))         AS em,
@@ -330,9 +358,8 @@ def _first_punch_cte(start_placeholder: str, end_placeholder: str) -> str:
         LEFT JOIN public.zk_badge_email_map m
           ON m.active
          AND lower(btrim(m.scanner_name)) = lower(btrim(z.full_name))
-        JOIN public.timeoff_employee e
-          ON TRIM(COALESCE(m.email, z.email)) = TRIM(e.email)
-         AND COALESCE(e.email, '') <> ''
+        JOIN directory e
+          ON TRIM(COALESCE(m.email, z.email)) = e.email_key
         -- LEFT, never INNER: two DFW people have no row in the auth roster and
         -- an inner join would silently drop them from every KPI.
         LEFT JOIN public.app_auth_users u
@@ -349,9 +376,22 @@ def _first_punch_cte(start_placeholder: str, end_placeholder: str) -> str:
          -- 2026-09-11 and therefore excluded nobody — see _EXCLUDE_IT_SQL.
          {_EXCLUDE_IT_SQL}
     ),
-    scheduled AS (
-        SELECT p.*, {_EXPECTED_TIME_LOOKUP} AS base_time
+    person_rule AS MATERIALIZED (
+        -- 2026-12-10: the rule lookup runs once per PERSON, never per punch.
+        -- As a column of `scheduled` the planner inlined it into every later
+        -- CASE (22 subplans per punch): 09-01 -> 12-10 took 36-60 s against a
+        -- 42 s timeout and HR saw an empty page.
+        SELECT p.em, p.rule_key, {_EXPECTED_TIME_LOOKUP} AS base_time
+        FROM (SELECT DISTINCT em, nm, jt, dep, {_RULE_KEY} AS rule_key
+                FROM punches k) p
+    ),
+    scheduled AS MATERIALIZED (
+        -- LEFT: a person with no rule keeps every punch (base_time NULL).
+        SELECT p.*, pr.base_time
         FROM punches p
+        LEFT JOIN person_rule pr
+          ON pr.em = p.em
+         AND pr.rule_key = ({_RULE_KEY.replace('k.', 'p.')})
     ),
     weekday_rules AS (
         -- A weekday row REPLACES the base rule for that day. `ex_today` is the
