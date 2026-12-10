@@ -129,6 +129,7 @@ REPORTS: tuple[CustomerReport, ...] = (
             # characters: "S. DE RL. D" is the stored name, not a typo to complete.
             Destination("FIBRAPNX", ("FIBRAS Y DERIVADOS DE MEXICO",), tz=TZ_MONTERREY),
             Destination("SANTSAPU", ("SANTA FE CARDBOARD SOLUTIONS S. DE RL. D",), tz=TZ_MX_CENTRAL),
+            Destination("JJCAESNX", ("J&J CAJAS Y EMPAQUES",), tz=TZ_MONTERREY),  # load 0355922
         ),
         send_hours=SCHEDULE,
         to=_PCA_TEAM,
