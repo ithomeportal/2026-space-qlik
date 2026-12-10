@@ -30,6 +30,7 @@ from app.services.customer_status_email.config import (
     match_destination,
     normalise,
 )
+from app.services.customer_status_email.live_window import with_live_window
 
 IN_PROGRESS = "in_progress"
 SCHEDULED = "scheduled"
@@ -58,6 +59,8 @@ STATUS_LABELS = {
     "CARRIYAR": "At carrier yard", "DELIVER": "Delivered",
 }
 _CLOSED_LEGS = {"DELIVER", "VOID"}
+# McLeod's post type for an appointment taken back. Read to cancel a comment, never shown.
+WITHDRAWN_TYPE = "APPTUNCM"
 
 
 @dataclass(frozen=True)
@@ -161,11 +164,15 @@ def on_time(actual: Optional[datetime], deadline: Optional[datetime]) -> Optiona
 
 
 # McLeod stop comments: "<verb> <PLACE, CITY, ST> at|for MM/DD/YY HHMM[ to MM/DD/YY HHMM]."
-_MCLEOD_TS = r"(\d\d/\d\d/\d\d) (\d\d)(\d\d)"
+# The year has two digits or four, depending on the McLeod client (seen 2026-12-10).
+_MCLEOD_DAY = r"(\d\d/\d\d/(?:\d\d)?\d\d)"
+_MCLEOD_TS = rf"{_MCLEOD_DAY} (\d\d)(\d\d)"
 EMPTY_AT = re.compile(rf"^Empty at consignee (?P<place>.+?) at {_MCLEOD_TS}\.?$")
 DEPARTED = re.compile(rf"^Departed (?P<place>.+?) at {_MCLEOD_TS}\.?$")
 _APPOINTMENT = re.compile(rf"^Appointment confirmed at (?P<place>.+?) for {_MCLEOD_TS} to "
-                         rf"(\d\d/\d\d/\d\d) (\d\d)(\d\d)\.?$")
+                         rf"{_MCLEOD_TS}\.?$")
+_UNCONFIRMED = re.compile(rf"^Appointment unconfirmed at \[[^,\]]+, (?P<place>[^\]]+)\] for "
+                          rf"\[{_MCLEOD_TS}\] to \[{_MCLEOD_TS}\]\.?$")
 _STOP_PATTERNS = (
     # (regex, wording at a border yard, wording at the Waco shipper) — {place} is
     # the stop, {at} / {to} formatted times.
@@ -187,13 +194,13 @@ _STOP_PATTERNS = (
 def _fmt_mcleod(day: str, hh: str, mm: str) -> str:
     """'10/15/26', '13', '00' -> '10/15/2026 @ 01:00 PM'."""
     h = int(hh)
-    return f"{day[:6]}20{day[6:]} @ {h % 12 or 12:02d}:{mm} {'AM' if h < 12 else 'PM'}"
+    return f"{day[:6]}20{day[-2:]} @ {h % 12 or 12:02d}:{mm} {'AM' if h < 12 else 'PM'}"
 
 
 def parse_mcleod_time(day: str, hh: str, mm: str) -> Optional[datetime]:
     """'11/04/26', '00', '40' → that wall time; None for an impossible value."""
     try:
-        return datetime.strptime(f"{day} {hh}{mm}", "%m/%d/%y %H%M")
+        return datetime.strptime(f"{day[:6]}{day[-2:]} {hh}{mm}", "%m/%d/%y %H%M")
     except ValueError:
         return None
 
@@ -222,6 +229,48 @@ def newest_comment(tied: list[dict]) -> dict:
     what is planned; a stop event says where the truck has actually been.
     """
     return max(tied, key=_comment_rank)
+
+
+def _appointment(pattern: re.Pattern, row: dict) -> Optional[tuple]:
+    """(place, from, to) of a confirmed / unconfirmed appointment comment, else None."""
+    m = pattern.match((row.get("comment") or "").strip())
+    if not m:
+        return None
+    g = m.groups()
+    return normalise(m.group("place")), parse_mcleod_time(*g[1:4]), parse_mcleod_time(*g[4:7])
+
+
+def _is_outdated(row: dict, withdrawn: list[tuple], order: dict) -> bool:
+    """A confirmed appointment McLeod has since withdrawn, or that the window has left behind."""
+    confirmed = _appointment(_APPOINTMENT, row)
+    if not confirmed:
+        return False
+    place, start, end = confirmed
+    if any(at >= row["posted_at"] and (start, end) == (w_start, w_end) and place.endswith(city)
+           for at, (city, w_start, w_end) in withdrawn):
+        return True
+    late = order.get("del_sched_late")
+    if late is None or not is_own_consignee(place, order.get("consignee")):
+        return False
+    return end != late or start != (order.get("del_sched_early") or start)
+
+
+def current_comment(rows: list[dict], order: dict) -> Optional[dict]:
+    """The comment to show: the newest one that is still true.
+
+    ``rows`` also holds McLeod's "Appointment unconfirmed" posts; they only cancel and are
+    never shown. 2026-12-10: a card read "Delivery appt. 5:00 PM" beside "Appointment
+    confirmed … 0700".
+    """
+    parsed = [(r, _appointment(_UNCONFIRMED, r)) for r in rows]
+    withdrawn = [(r["posted_at"], u) for r, u in parsed if u]
+    valid = [r for r, u in parsed
+             if not u and r.get("posted_type") != WITHDRAWN_TYPE
+             and not _is_outdated(r, withdrawn, order)]
+    if not valid:
+        return None
+    newest = max(r["posted_at"] for r in valid)
+    return newest_comment([r for r in valid if r["posted_at"] == newest])
 
 
 def is_own_consignee(place: str, consignee: Optional[str]) -> bool:
@@ -525,6 +574,10 @@ def assign(orders: list[dict], details: dict, now_cst: datetime) -> tuple[
             if dest is None:
                 continue
             hit = True
+            oid = order["id"].strip()
+            # Before the bucket: a pickup pushed to tomorrow leaves "scheduled".
+            order = with_live_window(order, details.get("augie", {}).get(oid, []),
+                                     details.get("movements", {}).get(oid, []))
             bucket = bucket_for(order, dest, now_cst)
             if bucket:
                 grouped[report.key][bucket].append(

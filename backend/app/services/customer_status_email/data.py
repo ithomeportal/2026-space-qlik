@@ -30,9 +30,10 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from app.config import settings
-from app.services.customer_status_email.cards import newest_comment
+from app.services.customer_status_email.cards import WITHDRAWN_TYPE, current_comment
 from app.services.customer_status_email.config import BILL_TO, ORIGIN_CITY, ORIGIN_STATE
 from app.services.customer_status_email.estimate import build_lanes, estimate_arrival
+from app.services.customer_status_email.live_window import with_live_window
 
 logger = logging.getLogger(__name__)
 
@@ -80,7 +81,8 @@ SELECT b.id                                            AS id,
        {_ts('w.dest_actual_arrival')}                  AS del_in,
        {_ts('w.dest_actual_departure')}                AS del_out,
        {_ts('w.origin_eta')}                           AS pu_eta,
-       {_ts('w.destin_eta')}                           AS del_eta
+       {_ts('w.destin_eta')}                           AS del_eta,
+       w.updated_dt                                    AS windows_at
 FROM mcleod_gld_budget_report_v4 b
 JOIN mcleod_gld_customer_view    v ON v.id = b.id AND v.company_id = b.company_id
 JOIN mcleod_gld_customer_windows w ON w.id = b.id AND w.company_id = b.company_id
@@ -114,7 +116,13 @@ SELECT r.id                                        AS id,
        r.movement_id                               AS movement_id,
        btrim(r.dest_city_name)                     AS leg_dest_city,
        btrim(r.dest_state)                         AS leg_dest_state,
+       btrim(r.origin_city_name)                   AS leg_origin_city,
+       btrim(r.origin_state)                       AS leg_origin_state,
+       r.origin_sche_arrive_early                  AS leg_pu_early,
+       r.origin_sche_arrive_late                   AS leg_pu_late,
+       r.destin_sche_arrieve_early                 AS leg_sched_early,
        r.destin_sche_arrieve_late                  AS leg_sched_late,
+       r.updated_dt                                AS live_at,
        r.new_eta                                   AS eta,
        NULLIF(btrim(r.geo_city_name), '')          AS geo_city,
        NULLIF(btrim(r.geo_state), '')              AS geo_state,
@@ -139,24 +147,19 @@ UNSAFE_COMMENT_PATTERN = (
     r"(unable to|no answer|voicemail|no human|identity|did not answer|not reachable)"
 )
 
-# Every comment of each order's newest minute: they are often posted as a batch, and
-# cards.newest_comment chooses among them so the answer is stable from send to send.
+# Every candidate comment plus the withdrawn appointments: cards.current_comment drops what
+# is no longer true, then chooses within the newest minute (McLeod posts in batches).
 COMMENTS_SQL = """
-SELECT id, posted_type, posted_at, comment
-FROM (
-    SELECT h.id                                    AS id,
-           btrim(h.posted_type)                    AS posted_type,
-           h.posted_date                           AS posted_at,
-           btrim(h.comments)                       AS comment,
-           rank() OVER (PARTITION BY h.id ORDER BY h.posted_date DESC) AS newest
-    FROM mcleod_gld_order_post_hist h
-    WHERE h.id = ANY($1::varchar[])
-      AND h.company_id = ANY($2::varchar[])
-      AND btrim(h.posted_type) = ANY($3::text[])
-      AND h.comments !~* $4
-      AND h.posted_date >= $5
-) c
-WHERE newest = 1
+SELECT h.id                                        AS id,
+       btrim(h.posted_type)                        AS posted_type,
+       h.posted_date                               AS posted_at,
+       btrim(h.comments)                           AS comment
+FROM mcleod_gld_order_post_hist h
+WHERE h.id = ANY($1::varchar[])
+  AND h.company_id = ANY($2::varchar[])
+  AND btrim(h.posted_type) = ANY($3::text[])
+  AND h.comments !~* $4
+  AND h.posted_date >= $5
 """
 
 # Augie phone/e-mail location pings (Augment TRACKING_UPDATE webhooks). TRIMMED
@@ -263,7 +266,7 @@ async def fetch_details(
         moves = await conn.fetch(MOVEMENTS_SQL, padded_ids, padded_cos)
         legs = await conn.fetch(AUGIE_SQL, trimmed_cos, trimmed_ids)
         comments = await conn.fetch(
-            COMMENTS_SQL, padded_ids, padded_cos, list(SAFE_COMMENT_TYPES),
+            COMMENTS_SQL, padded_ids, padded_cos, [*SAFE_COMMENT_TYPES, WITHDRAWN_TYPE],
             UNSAFE_COMMENT_PATTERN, since,
         )
         pings = await conn.fetch(PINGS_SQL, trimmed_ids)
@@ -277,10 +280,15 @@ async def fetch_details(
         except Exception as exc:  # noqa: BLE001 — POD link is an optional extra
             logger.error("customer status email: POD read failed, links omitted: %s", exc)
 
+    moves_by, legs_by, comments_by = _group(moves), _group(legs), _group(comments)
+    chosen = {o["id"].strip(): current_comment(
+        comments_by.get(o["id"].strip(), []),
+        with_live_window(o, legs_by.get(o["id"].strip(), []),
+                         moves_by.get(o["id"].strip(), []))) for o in orders}
     return {
-        "movements": _group(moves),
-        "augie": _group(legs),
-        "comments": {oid: newest_comment(tied) for oid, tied in _group(comments).items()},
+        "movements": moves_by,
+        "augie": legs_by,
+        "comments": {oid: row for oid, row in chosen.items() if row},
         "pods": pods,
         "pings": {r["id"].strip(): dict(r) for r in pings},
         "estimates": await fetch_estimates(gold_pool, orders, now_cst),

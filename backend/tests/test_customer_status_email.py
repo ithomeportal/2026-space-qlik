@@ -1155,9 +1155,13 @@ def test_comments_posted_together_resolve_to_the_same_truthful_one():
     assert cards.newest_comment([bad]) == bad
 
 
-def test_comments_sql_keeps_every_comment_of_the_newest_minute():
-    assert "DISTINCT ON" not in data.COMMENTS_SQL
-    assert "rank() OVER (PARTITION BY h.id ORDER BY h.posted_date DESC)" in data.COMMENTS_SQL
+def test_comments_sql_keeps_every_comment_so_the_choice_is_made_in_python():
+    """Any pick in SQL is blind to a withdrawn appointment (2026-12-10, current_comment)."""
+    assert "DISTINCT ON" not in data.COMMENTS_SQL and "LIMIT" not in data.COMMENTS_SQL
+    rows = [{"comment": t, "posted_type": "AUGTRAEV", "posted_at": NAIVE_NOW - timedelta(minutes=m)}
+            for t, m in (("older", 5), ("B newest", 0), ("A newest", 0))]
+    assert cards.current_comment(rows, _order())["comment"] == "B newest"
+    assert cards.current_comment(list(reversed(rows)), _order())["comment"] == "B newest"
 
 
 # ---------------------------------------------------------------------------
