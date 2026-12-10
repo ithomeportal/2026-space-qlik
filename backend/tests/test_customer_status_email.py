@@ -64,7 +64,8 @@ def test_every_template_destination_code_is_configured():
                        "IECEMON1", "INNOSANX", "NEFAZAJA", "PARQTLJA",
                        "ALTATLJ1", "ALTAGUJA",  # Ops 2026-10-20
                        "CORRSAJ1",  # Ops 2026-12-07
-                       "ALPIGUJA"},  # Ops 2026-12-08
+                       "ALPIGUJA",  # Ops 2026-12-08
+                       "FIBRAPNX", "SANTSAPU"},  # Ops 2026-12-10
         "pca-el-paso": {"ABMAJUCI", "DIGSJUCI", "NEFAJUCH", "TECNCHCI", "PCAEELTX"},
         "pca-reynosa": {"REYNOSA", "REGIRITM", "AGEBRETM", "WOORRETM"},
     }
@@ -922,6 +923,24 @@ def test_ops_request_2026_12_08_alpi_corrugados_in_laredo():
     for other in config.REPORTS:
         if other.key != "pca-laredo":
             assert m(other, "ALPI CORRUGADOS", "GUADALAJARA, JA") is None
+
+
+def test_ops_request_2026_12_10_fibras_and_santa_fe_in_laredo():
+    """Magaly 2026-12-10: FIBRAPNX (Apodaca, NX; load 0355726) and SANTSAPU
+    (Saltillo, PU; load 0355566) join LAREDO. McLeod cuts the Santa Fe name at
+    40 characters, so the truncated "S. DE RL. D" IS the name to match."""
+    m = config.match_destination
+    for name, city, code, tz in (
+        ("Fibras y Derivados de Mexico", "APODACA, NX", "FIBRAPNX", config.TZ_MONTERREY),
+        ("SANTA FE CARDBOARD SOLUTIONS S. DE RL. D", "SALTILLO, PU", "SANTSAPU",
+         config.TZ_MX_CENTRAL),
+    ):
+        dest = m(config.REPORTS_BY_KEY["pca-laredo"], name, city)
+        assert dest is not None, name
+        assert (dest.code, dest.tz) == (code, tz)
+        for other in config.REPORTS:
+            if other.key != "pca-laredo":
+                assert m(other, name, city) is None
 
 
 # ---------------------------------------------------------------------------

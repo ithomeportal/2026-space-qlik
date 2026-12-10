@@ -125,6 +125,10 @@ REPORTS: tuple[CustomerReport, ...] = (
             # CENTRATX orders since 07-14 matched no report. A different location
             # from PARQTLJA's Tlajomulco 'ALPI CORR' name; keep the two codes apart.
             Destination("ALPIGUJA", ("ALPI CORRUGADOS",), tz=TZ_MX_CENTRAL),
+            # Ops 2026-12-10 (Magaly, loads 0355726 + 0355566). McLeod cuts names at 40
+            # characters: "S. DE RL. D" is the stored name, not a typo to complete.
+            Destination("FIBRAPNX", ("FIBRAS Y DERIVADOS DE MEXICO",), tz=TZ_MONTERREY),
+            Destination("SANTSAPU", ("SANTA FE CARDBOARD SOLUTIONS S. DE RL. D",), tz=TZ_MX_CENTRAL),
         ),
         send_hours=SCHEDULE,
         to=_PCA_TEAM,
