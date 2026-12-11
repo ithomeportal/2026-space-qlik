@@ -1067,6 +1067,30 @@ CUSTOM_REPORTS = [
         # (request 2026-12-01). admin + CEO read every report anyway (§132).
         "roles": ["CEO", "admin", "Sales"],
     },
+    {
+        "key": "pca-network",  # -> /reports/pca-network
+        "title": "PCA Network",
+        "description": "PCA plants on a US map by transportation manager and region — filters, facility directory, details, CSV and Excel exports",
+        "note": (
+            "Request 2026-12-11: port of the Manus 'PCA Transportation Network' app, all views kept. "
+            "Source: the uploaded PCA plant locations & transportation managers workbook — a frozen "
+            "snapshot of 98 records / 95 sites (backend/app/data/pca_network), geocoded once via the "
+            "U.S. Census geocoder (10 approximate ZIP points flagged). Regions: Northeast, Southeast, "
+            "Midwest, Mountain, West Coast, Texas. Spec: docs/SPEC-PCA-NETWORK.md."
+        ),
+        "category": "Sales",
+        "tags": [
+            "pca", "packaging corporation of america", "plants", "facilities", "map",
+            "transportation manager", "michelsen", "hulse", "galat", "klobucar",
+            "region", "texas", "network", "cims",
+        ],
+        "owner_name": "Diego",
+        # Seed roles apply only on FIRST creation (xmax=0) — §15. Request: Erick
+        # Mendoza (CEO), Jaime Anaya (OPs Manager), Andy Pierce, Iris, Miguel
+        # Millan (Sales) + all admins. Owner chose existing TagRoles over a new
+        # one (2026-12-11), accepting the other Sales / OPs Manager members.
+        "roles": ["CEO", "admin", "Sales", "OPs Manager"],
+    },
 ]
 
 # (Qlik desktop/mobile report seed lists removed 2026-05-28 — Qlik fully

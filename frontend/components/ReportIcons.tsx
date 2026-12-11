@@ -50,6 +50,7 @@ import {
   Users,
   Wallet,
   Wrench,
+  Network,
 } from "lucide-react"
 import type { ComponentType } from "react"
 import type React from "react"
@@ -206,6 +207,7 @@ const REPORT_MAP: Record<string, ReportIconAssignment> = {
   "Collections Settlement Forecast": { icon: HandCoins,    family: "finance" },
   "Customer Lifespan":              { icon: Hourglass,      family: "sales" },
   "Sales-Bot Performance":          { icon: Bot,            family: "sales" },
+  "PCA Network":                    { icon: Network,        family: "sales" },
   "Reports Index":                  { icon: Library,        family: "executive" },
   // Title carries an EN DASH (U+2013) — it must stay byte-identical to the
   // `title` in seed.py, or this lookup silently falls through to the fallback.

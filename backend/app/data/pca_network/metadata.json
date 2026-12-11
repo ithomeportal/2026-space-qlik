@@ -1,0 +1,141 @@
+{
+  "totalRecords": 98,
+  "uniqueSites": 95,
+  "managerCounts": {
+    "HULSE": 35,
+    "GALAT": 28,
+    "MICHELSEN": 28,
+    "KLOBUCAR": 7
+  },
+  "regionCounts": {
+    "Northeast": 13,
+    "Southeast": 27,
+    "Midwest": 28,
+    "Mountain": 7,
+    "West Coast": 12,
+    "Texas": 11
+  },
+  "typeCounts": {
+    "Full-line": 49,
+    "Sheet": 28,
+    "Hex": 7,
+    "SF": 7,
+    "Supply Serv": 7
+  },
+  "stateCounts": {
+    "TX": 11,
+    "FL": 8,
+    "PA": 8,
+    "CA": 7,
+    "OH": 7,
+    "MI": 6,
+    "NC": 5,
+    "VA": 4,
+    "WA": 4,
+    "WI": 4,
+    "IL": 3,
+    "IN": 3,
+    "TN": 3,
+    "UT": 3,
+    "AL": 2,
+    "IA": 2,
+    "ID": 2,
+    "MA": 2,
+    "MN": 2,
+    "MS": 2,
+    "NY": 2,
+    "AZ": 1,
+    "CO": 1,
+    "CT": 1,
+    "GA": 1,
+    "KY": 1,
+    "NE": 1,
+    "OR": 1,
+    "SC": 1
+  },
+  "missingCims": 2,
+  "geocodeCounts": {
+    "Address match": 88,
+    "Approximate ZIP": 10
+  },
+  "sourceFilename": "PCAPlantlocationsandtransportationmanagersmap.xlsx",
+  "regionStates": {
+    "Northeast": [
+      "CT",
+      "DE",
+      "DC",
+      "ME",
+      "MD",
+      "MA",
+      "NH",
+      "NJ",
+      "NY",
+      "PA",
+      "RI",
+      "VT"
+    ],
+    "Southeast": [
+      "AL",
+      "AR",
+      "FL",
+      "GA",
+      "KY",
+      "LA",
+      "MS",
+      "NC",
+      "OK",
+      "SC",
+      "TN",
+      "VA",
+      "WV"
+    ],
+    "Midwest": [
+      "IA",
+      "IL",
+      "IN",
+      "KS",
+      "MI",
+      "MN",
+      "MO",
+      "ND",
+      "NE",
+      "OH",
+      "SD",
+      "WI"
+    ],
+    "Mountain": [
+      "AZ",
+      "CO",
+      "ID",
+      "MT",
+      "NV",
+      "NM",
+      "UT",
+      "WY"
+    ],
+    "West Coast": [
+      "CA",
+      "OR",
+      "WA",
+      "AK",
+      "HI"
+    ],
+    "Texas": [
+      "TX"
+    ]
+  },
+  "notes": [
+    "Source rows are preserved one-for-one; IDs use the original Excel row number (row-2 through row-99).",
+    "Plant numbers are strings; shared plant number 302 is intentionally retained on every source row.",
+    "siteKey is a stable hash of trimmed address, city, state, and five-digit ZIP; coLocatedIds lists other facility IDs at the same site key.",
+    "Address match coordinates come from the U.S. Census Geocoder's interpolated TIGER/Line address ranges and are not rooftop verified.",
+    "Approximate ZIP coordinates are used only when no sensible same-state address match is accepted.",
+    "No manager reassignment or contact/full-name enrichment was performed."
+  ],
+  "sources": [
+    "https://geocoding.geo.census.gov/geocoder/locations/addressbatch",
+    "https://geocoding.geo.census.gov/geocoder/locations/onelineaddress",
+    "https://geocoding.geo.census.gov/geocoder/Geocoding_Services_API.html",
+    "https://api.zippopotam.us/"
+  ]
+}

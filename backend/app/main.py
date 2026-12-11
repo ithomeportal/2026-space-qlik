@@ -67,6 +67,7 @@ from app.routers import (
     ops_portal_overview_dfw_team,
     ops_portal_overview_team,
     ops_team_perf_digest,
+    pca_network,
     podium_dfw,
     podium_top,
     preferences,
@@ -2534,6 +2535,7 @@ app.include_router(customer_status_email.router, prefix="/api")
 app.include_router(collections_settlement_forecast.router, prefix="/api")
 app.include_router(customer_lifespan.router, prefix="/api")
 app.include_router(sales_bot_performance.router, prefix="/api")
+app.include_router(pca_network.router, prefix="/api")
 app.include_router(attrition_pipedrive.router, prefix="/api")
 app.include_router(it_tickets.router, prefix="/api")
 app.include_router(admin_cashflow.router, prefix="/api")

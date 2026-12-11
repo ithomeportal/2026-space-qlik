@@ -93,6 +93,9 @@ SECTION_ALLOWLIST = frozenset({
     # Sales-Bot Performance (2026-12-01): agent outreach aggregates + company list
     # (company names/domains, no person). /action-needed (prospect addresses) is DENIED.
     "companies",
+    # PCA Network (2026-12-11): the PCA plant snapshot — plant / address / region /
+    # assigned PCA transportation manager (surname only), no person contact data.
+    "facilities",
 })
 # Mail renderers, CSV exports, the admin EXPLAIN ANALYZE audit (runs the heaviest
 # queries), per-person door scans, esavings `lane-rates` (a cache miss calls the paid
@@ -107,6 +110,8 @@ DENIED_SECTIONS = frozenset({
     "{key}/preview", "reports",
     # Sales-Bot Performance: replies waiting on a rep — prospect e-mail addresses.
     "action-needed",
+    # PCA Network: the binary Excel download — nothing a model can read.
+    "workbook",
 })
 # `fresh` bypasses the cockpit cache and fans out to every tile endpoint.
 DENIED_PARAMS = frozenset({"fresh"})
