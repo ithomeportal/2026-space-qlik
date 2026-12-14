@@ -82,6 +82,11 @@ BOOKER_NAMES: tuple[str, ...] = (
     # SUBSTRING-matched, so the shorter "kraufeer" catches both spellings —
     # "Kraufeerg" would silently drop every load since mid-October.
     "Kraufeer Derflingher",
+    # "space -- DFW Podium Set Updates.pdf" (2026-12-14) R1: + Carlos Padilla.
+    # McLeod holds ONE spelling, "CARLOS PADILLA" (45 TEAM-DFW rate confs
+    # 2026-08-17 -> 2026-12-14, TM1-TM4); "padilla" keeps CARLOS TORRES /
+    # CARLOS GARCIA out.
+    "Carlos Padilla",
 )
 
 # posted_by_name in McLeod can vary by case, accent, token order

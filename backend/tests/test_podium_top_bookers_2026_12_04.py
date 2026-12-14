@@ -28,7 +28,7 @@ def test_the_three_new_bookers_are_on_the_roster():
     assert "Andrea Tello" in pt.BOOKER_NAMES
     assert "Miguel Silva" in pt.BOOKER_NAMES
     assert any(n.endswith("Derflingher") for n in pt.BOOKER_NAMES)
-    assert len(pt.BOOKER_NAMES) == 17
+    assert len(pt.BOOKER_NAMES) == 18  # +Carlos Padilla 2026-12-14
 
 
 def test_both_mcleod_spellings_of_kraufeer_match():
