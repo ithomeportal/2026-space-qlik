@@ -12,7 +12,9 @@ Source tables:
   - `public.timeoff_employee`         -- Graph-synced employee directory
 
 Source tables (cont.):
-  - `public.late_arrival_schedule`    -- HR-editable expected-arrival rules
+  - `public.late_arrival_schedule_history` -- DATED expected-arrival rules; a
+                                         trigger on `late_arrival_schedule` (the
+                                         HR-editable rules) writes it
   - `public.app_auth_users`           -- team + shift roster, READ ONLY (owned
                                          by another system)
 
@@ -136,16 +138,29 @@ _EXCLUDE_IT_SQL = """
 # row falls in the "Not On Time Reference" bucket. Order matters: the
 # `Operations (DFW) / Operations Intern` exception must come BEFORE the
 # general `Operations (DFW) -> 06:30` rule.
-_EXPECTED_TIME_LOOKUP = """
+#
+# DATED (2026-12-15). A day is scored with the rule in force THAT day, read from
+# the history table, never with today's value. HR moved DFW 07:30 -> 06:30 on
+# 12-14 and today's value would have turned 260 correct December arrivals into
+# lates. `g.seg_from` is the first day of a span in which no rule changed. When no
+# version covers the day (a rule created later), the open version is used, so a
+# new rule never turns earlier days into "Not On Time Reference".
+# Table + semantics: /BOT/n8n-mcp sql/late-arrival-schedule-history.sql. Mirrors
+# n8n sql/dfw-attendance-arrivals.sql - change both together.
+_HISTORY_TABLE = "public.late_arrival_schedule_history"
+_EXPECTED_TIME_LOOKUP = f"""
   (
     SELECT s.expected_time
-      FROM public.late_arrival_schedule s
-     WHERE s.active
+      FROM {_HISTORY_TABLE} s
+     WHERE ((s.valid_from <= g.seg_from
+             AND (s.valid_to IS NULL OR g.seg_from < s.valid_to))
+            OR s.valid_to IS NULL)
        AND (s.email      IS NULL OR lower(btrim(s.email))      = p.em)
        AND (s.full_name  IS NULL OR lower(btrim(s.full_name))  = lower(p.nm))
        AND (s.job_title  IS NULL OR lower(btrim(s.job_title))  = lower(p.jt))
        AND (s.department IS NULL OR lower(btrim(s.department)) = lower(p.dep))
-     ORDER BY (s.email      IS NOT NULL)::int * 1000
+     ORDER BY (s.valid_from <= g.seg_from) DESC,
+              (s.email      IS NOT NULL)::int * 1000
             + (s.full_name  IS NOT NULL)::int * 100
             + (s.job_title  IS NOT NULL)::int * 10
             + (s.department IS NOT NULL)::int DESC,
@@ -153,6 +168,16 @@ _EXPECTED_TIME_LOOKUP = """
      LIMIT 1
   )
 """
+
+
+def _segment_join(alias: str, day_expr: str) -> str:
+    return f"""
+        LEFT JOIN person_rule {alias}
+          ON {alias}.em = p.em
+         AND {alias}.rule_key = ({_RULE_KEY.replace('k.', 'p.')})
+         AND {day_expr} >= {alias}.seg_from
+         AND ({alias}.seg_to IS NULL OR {day_expr} < {alias}.seg_to)
+    """
 
 # A shift whose expected start is at or after noon runs overnight, so its punches
 # straddle midnight. Group them by the EVENING the shift began — otherwise the
@@ -376,30 +401,46 @@ def _first_punch_cte(start_placeholder: str, end_placeholder: str) -> str:
          -- 2026-09-11 and therefore excluded nobody — see _EXCLUDE_IT_SQL.
          {_EXCLUDE_IT_SQL}
     ),
+    rule_segments AS MATERIALIZED (
+        -- Spans of days in which no schedule rule changed. The first starts two
+        -- days before the range: a punch on the overscan day can belong to the
+        -- shift that began the evening before it.
+        SELECT d AS seg_from, lead(d) OVER (ORDER BY d) AS seg_to
+        FROM (SELECT {start_placeholder}::date - 2 AS d
+              UNION
+              SELECT c.d
+                FROM (SELECT valid_from AS d FROM {_HISTORY_TABLE}
+                      UNION SELECT valid_to FROM {_HISTORY_TABLE}) c
+               WHERE c.d > {start_placeholder}::date - 2
+                 AND c.d <= {end_placeholder}::date + 1) x
+    ),
     person_rule AS MATERIALIZED (
-        -- 2026-12-10: the rule lookup runs once per PERSON, never per punch.
+        -- 2026-12-10: the rule lookup runs once per PERSON (and, since
+        -- 2026-12-15, per span of unchanged rules), never per punch.
         -- As a column of `scheduled` the planner inlined it into every later
         -- CASE (22 subplans per punch): 09-01 -> 12-10 took 36-60 s against a
         -- 42 s timeout and HR saw an empty page.
-        SELECT p.em, p.rule_key, {_EXPECTED_TIME_LOOKUP} AS base_time
+        SELECT p.em, p.rule_key, g.seg_from, g.seg_to,
+               {_EXPECTED_TIME_LOOKUP} AS base_time
         FROM (SELECT DISTINCT em, nm, jt, dep, {_RULE_KEY} AS rule_key
                 FROM punches k) p
+        CROSS JOIN rule_segments g
     ),
     scheduled AS MATERIALIZED (
-        -- LEFT: a person with no rule keeps every punch (base_time NULL).
-        SELECT p.*, pr.base_time
+        -- LEFT: a person with no rule keeps every punch (base times NULL).
+        -- Spans never overlap, so neither join can fan a punch out.
+        SELECT p.*, rt.base_time AS base_today, rp.base_time AS base_prev
         FROM punches p
-        LEFT JOIN person_rule pr
-          ON pr.em = p.em
-         AND pr.rule_key = ({_RULE_KEY.replace('k.', 'p.')})
+        {_segment_join('rt', 'p.event_time::date')}
+        {_segment_join('rp', 'p.event_time::date - 1')}
     ),
     weekday_rules AS (
         -- A weekday row REPLACES the base rule for that day. `ex_today` is the
         -- start of a shift beginning on the punch's own date, `ex_prev` of one
         -- that began the day before (the overnight case).
         SELECT s.*,
-               COALESCE(wt.expected_time, s.base_time) AS ex_today,
-               COALESCE(wp.expected_time, s.base_time) AS ex_prev
+               COALESCE(wt.expected_time, s.base_today) AS ex_today,
+               COALESCE(wp.expected_time, s.base_prev) AS ex_prev
         FROM scheduled s
         {_weekday_join('wt', 's.event_time::date')}
         {_weekday_join('wp', 's.event_time::date - 1')}

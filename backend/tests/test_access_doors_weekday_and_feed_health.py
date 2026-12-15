@@ -49,8 +49,8 @@ class TestWeekdayRules:
         assert FIRST.count("public.late_arrival_schedule_weekday") == 2
         assert "wt.weekday = EXTRACT(dow FROM s.event_time::date)::int" in FIRST
         assert "wp.weekday = EXTRACT(dow FROM s.event_time::date - 1)::int" in FIRST
-        assert "COALESCE(wt.expected_time, s.base_time) AS ex_today" in FIRST
-        assert "COALESCE(wp.expected_time, s.base_time) AS ex_prev" in FIRST
+        assert "COALESCE(wt.expected_time, s.base_today) AS ex_today" in FIRST
+        assert "COALESCE(wp.expected_time, s.base_prev) AS ex_prev" in FIRST
 
     def test_weekday_rows_are_keyed_on_email_only_and_active(self):
         for alias in ("wt", "wp"):
@@ -74,7 +74,7 @@ class TestWeekdayRules:
         assert "r.shift_date + r.expected_time END AS expected" in FIRST
 
     def test_base_rule_lookup_is_unchanged_and_renamed_base_time(self):
-        assert "FROM public.late_arrival_schedule s" in FIRST
+        assert "FROM public.late_arrival_schedule_history s" in FIRST
         assert "AS base_time" in FIRST
         # The old single-rule column must not be read before the weekday step.
         assert "SELECT p.*," in FIRST and "AS expected_time FROM punches p" not in FIRST
@@ -83,7 +83,7 @@ class TestWeekdayRules:
         """Scoped clones and the DFW digest build on the same CTE."""
         assert "late_arrival_schedule_weekday" in access_doors_delays_digest._build_sql()
         src = pathlib.Path(scoped_access_doors.__file__).read_text(encoding="utf-8")
-        assert "_first_punch_cte" in src and "late_arrival_schedule s" not in src
+        assert "_first_punch_cte" in src and "late_arrival_schedule_history s" not in src
 
 
 # ---------------------------------------------------------------------------

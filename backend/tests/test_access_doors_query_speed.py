@@ -23,12 +23,12 @@ def _cte(name: str) -> str:
 
 class TestScheduleLookupRunsOncePerPerson:
     def test_lookup_exists_only_over_distinct_people(self):
-        assert SQL.count("FROM public.late_arrival_schedule s ") == 1
+        assert SQL.count("FROM public.late_arrival_schedule_history s ") == 1
         rule = _cte("person_rule")
-        assert "FROM public.late_arrival_schedule s " in rule
+        assert "FROM public.late_arrival_schedule_history s " in rule
         assert (
             "FROM (SELECT DISTINCT em, nm, jt, dep, ROW(k.nm, k.jt, k.dep)::text"
-            " AS rule_key FROM punches k) p )"
+            " AS rule_key FROM punches k) p CROSS JOIN rule_segments g )"
         ) in rule
 
     def test_planner_cannot_inline_the_lookup_back_into_each_punch(self):
@@ -37,10 +37,38 @@ class TestScheduleLookupRunsOncePerPerson:
 
     def test_a_person_without_a_rule_or_title_is_kept(self):
         scheduled = _cte("scheduled")
-        assert "LEFT JOIN person_rule pr" in scheduled
-        assert "pr.em = p.em" in scheduled
-        assert "pr.rule_key = (ROW(p.nm, p.jt, p.dep)::text)" in scheduled
+        assert " JOIN person_rule" not in scheduled.replace("LEFT JOIN person_rule", "")
+        for alias, day in (("rt", "p.event_time::date"), ("rp", "p.event_time::date - 1")):
+            assert (
+                f"LEFT JOIN person_rule {alias} ON {alias}.em = p.em "
+                f"AND {alias}.rule_key = (ROW(p.nm, p.jt, p.dep)::text) "
+                f"AND {day} >= {alias}.seg_from "
+                f"AND ({alias}.seg_to IS NULL OR {day} < {alias}.seg_to)"
+            ) in scheduled
         assert "ROW(k.nm, k.jt, k.dep)::text AS rule_key" in _cte("person_rule")
+
+
+class TestEachDayUsesTheRuleInForceThatDay:
+    """2026-12-15: HR moved DFW 07:30 -> 06:30; today's value must not re-judge
+    days already worked on the old hours."""
+
+    def test_the_undated_rules_table_is_never_read(self):
+        assert not re.search(r"public\.late_arrival_schedule\b(?!_)", SQL)
+
+    def test_a_version_counts_only_inside_its_dates(self):
+        rule = _cte("person_rule")
+        assert (
+            "((s.valid_from <= g.seg_from AND (s.valid_to IS NULL OR g.seg_from < s.valid_to)) "
+            "OR s.valid_to IS NULL)"
+        ) in rule
+        # the version in force outranks a later, more specific one
+        assert "ORDER BY (s.valid_from <= g.seg_from) DESC, (s.email IS NOT NULL)" in rule
+
+    def test_spans_cover_the_evening_before_the_overscan_day(self):
+        seg = _cte("rule_segments")
+        assert "SELECT $1::date - 2 AS d" in seg
+        assert "c.d > $1::date - 2 AND c.d <= $2::date + 1" in seg
+        assert "lead(d) OVER (ORDER BY d) AS seg_to" in seg
 
 
 class TestOneDirectoryRowPerPerson:
