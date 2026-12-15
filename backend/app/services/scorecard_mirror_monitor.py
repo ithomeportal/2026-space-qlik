@@ -4,17 +4,18 @@ Background
 ----------
 The portal no longer reads the shared, Spark-loaded ``mcleod_gld_scorecard``
 directly (it UPDATE-churns to 71x heap bloat — see SPEC-CODE-RULES §43). Instead
-n8n workflows keep portal-owned ``TRUNCATE + INSERT SELECT`` mirrors in
-``aivn_datalake_gold``, and every scorecard report reads those mirrors:
+n8n workflows keep portal-owned mirrors in ``aivn_datalake_gold``, and every
+scorecard report reads those mirrors:
 
 - ``mcleod_gld_scorecard_portal`` — order grain;
 - ``mcleod_gld_scorecard_incidents_portal`` — incident grain (scorecard ⨝
   ``mcleod_gld_incidents_v3``), read by OPs Customer Score, XRay, the Ops portals
   and Bonus. Unwatched until 2026-10-23.
 
-Because a mirror is rebuilt by TRUNCATE it **cannot bloat** — so the thing worth
-watching flipped from "is it bloated?" to **"is it fresh?"** (i.e. is the n8n
-refresh still running?).
+Since 2026-12-15 a refresh deletes / inserts only the rows that differ instead of
+TRUNCATE + reload, so it neither blocks nor is blocked by report queries. Few rows
+change per run and autovacuum reclaims them, so the thing worth watching is **"is
+it fresh?"** (i.e. is the n8n refresh still running?).
 
 This job (daily, SELECT-only) alerts Diego when a mirror has fallen behind its
 sources — the sources' `pg_stat` change counter has advanced but the mirror's

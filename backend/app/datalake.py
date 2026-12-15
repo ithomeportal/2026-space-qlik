@@ -126,9 +126,8 @@ _DFW_TAG_VARIANTS = tuple(v for t in DFW_SUB_TEAM_TAGS for v in (t, t.lower()))
 #
 # ⚠ MX only, and UNCORRELATED. A correlated per-row lookup is
 # parallel-restricted in Postgres: it turned the whole scan serial (scorecard
-# OTP CTE 0.67 s → 7.5 s, DFW XRay KPI 0.98 s → 11.3 s — and a reader over 10 s
-# blocks the scorecard reload's TRUNCATE, which then fails on its
-# lock_timeout). Two small hashed id sets keep the plan parallel. US McLeod
+# OTP CTE 0.67 s → 7.5 s, DFW XRay KPI 0.98 s → 11.3 s).
+# Two small hashed id sets keep the plan parallel. US McLeod
 # (TMS) keeps the TM-marker rule: its code and marker agree on every CORP-team
 # row but 3 old ones (TM marker, code DV: 0258326, 0274806, 0331196 — $2,342),
 # which stay DFW as on 10-28.

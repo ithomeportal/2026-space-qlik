@@ -660,9 +660,9 @@ async def _scheduled_scorecard_mirror_check():
     """Background job: daily freshness watchdog for BOTH portal-owned scorecard
     mirrors (mcleod_gld_scorecard_portal + mcleod_gld_scorecard_incidents_portal).
 
-    The portal reads an n8n-maintained TRUNCATE+load mirror (can't bloat), so the
-    health signal flipped from "bloated?" to "fresh?". Emails Diego if the n8n
-    refresh has stalled (source advanced but mirror didn't catch up) or the
+    The portal reads n8n-maintained mirrors that rewrite only the rows that changed
+    (since 2026-12-15; TRUNCATE+load before), so the health signal is "fresh?".
+    Emails Diego if the n8n refresh has stalled (source advanced but mirror didn't catch up) or the
     mirror is missing/empty. SELECT-only. See
     app/services/scorecard_mirror_monitor.py.
     """
@@ -836,8 +836,9 @@ async def _set_cst_session(conn: asyncpg.Connection) -> None:
 # Gold-pool queries give up on a held table lock after this long. 2026-10-23: an
 # n8n TRUNCATE+reload of a portal mirror held ACCESS EXCLUSIVE for 94 min, all 8
 # gold connections queued behind it, and EVERY gold report timed out — even ones
-# that never read that table. Longer than a healthy refresh's swap (~1 s), far
-# shorter than command_timeout: a locked table now costs only its own panels.
+# that never read that table. Far shorter than command_timeout: a locked table
+# costs only its own panels. The scorecard mirrors stopped taking that lock on
+# 2026-12-15; this still guards every other gold table.
 GOLD_POOL_LOCK_TIMEOUT = "5s"
 
 
@@ -2112,9 +2113,8 @@ async def lifespan(app: FastAPI):
         logger.info("Scheduled datalake warmup every 5 min")
 
     # Schedule daily scorecard-mirror freshness watchdog — 6:15 AM CST. The
-    # portal reads an n8n TRUNCATE+load mirror (mcleod_gld_scorecard_portal) that
-    # can't bloat, so we watch freshness instead: alert if the n8n refresh has
-    # stalled or the mirror is missing/empty. SELECT-only + MS Graph mail creds.
+    # portal reads n8n-maintained mirrors of the bloated Spark source, so we watch
+    # freshness: alert if the n8n refresh has stalled or the mirror is missing/empty. SELECT-only + MS Graph mail creds.
     if settings.SAVINGS_DATABASE_URL and graph_configured():
         scheduler.add_job(
             _scheduled_scorecard_mirror_check,
