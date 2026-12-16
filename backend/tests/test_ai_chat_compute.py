@@ -280,10 +280,13 @@ def test_prompt_sends_arithmetic_to_compute_and_never_to_the_model():
     assert "never invent" in p.lower()
 
 
-def test_prompt_knows_the_pca_group_and_excludes_ctc():
+def test_prompt_knows_the_pca_group_includes_ctc():
+    """Owner 2026-12-16 (reverses 12-01): CTC is in PCA, with both subtotals always shown."""
     p = " ".join(ai_chat_agent.SYSTEM_PROMPT.split())
     assert "customer-groups with group=PCA" in p
-    assert "Central Texas Corrugated (CTC) is NOT part of the PCA group" in p
+    assert 'every "PCA ..." plant plus Central Texas Corrugated, CTC' in p
+    assert "always show the PCA plants subtotal, the CTC subtotal and the combined total" in p
+    assert "NOT part of the PCA" not in p
 
 
 # ---------------------------------------------------------------- review 2026-12-01 (MEDIUM items)

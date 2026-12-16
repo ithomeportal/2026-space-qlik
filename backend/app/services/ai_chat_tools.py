@@ -1,8 +1,9 @@
 """AI chat tools — read-only, executed IN-PROCESS as the asking user.
 
 Design (docs/SPEC-AI-CHAT.md, contract SPEC-CONTRACTS.md §3): the model never
-touches SQL. It may only call six tools (the sixth, `compute`, does arithmetic in
-code over a section's full rows — services/ai_chat_compute.py), and every report read is an
+touches SQL. It may only call seven tools (`compute` does arithmetic in code over a
+section's full rows — services/ai_chat_compute.py; `unbilled_backlog` adds the two divisions'
+unbilled boards — services/ai_chat_unbilled.py), and every report read is an
 in-process GET to the report's OWN endpoint (httpx ASGITransport, the CEO
 Cockpit technique §31) carrying the asking user's identity exactly as the
 Vercel proxy would. So each report's `require_report_access` decides, numbers
@@ -42,7 +43,8 @@ from fastapi.routing import APIRoute
 from app.clock import CST, cst_today
 from app.config import settings
 from app.routers.deps import can_read_all_reports
-from app.services import ai_chat_compute
+from app.services import ai_chat_compute, ai_chat_grounding, ai_chat_unbilled
+from app.services import ai_chat_customer_hint as customer_hint
 from app.services import ai_chat_daily_brief as daily_brief
 from app.services.seed import CUSTOM_REPORTS
 
@@ -90,6 +92,8 @@ SECTION_ALLOWLIST = frozenset({
     "door-feed-health",
     # CEO Executive (2026-12-01): one brand's plants rolled up (PCA) — totals by SQL.
     "customer-groups",
+    # CEO Executive (2026-12-16): find a customer by part of its name or McLeod id.
+    "customer-search",
     # Sales-Bot Performance (2026-12-01): agent outreach aggregates + company list
     # (company names/domains, no person). /action-needed (prospect addresses) is DENIED.
     "companies",
@@ -113,6 +117,10 @@ DENIED_SECTIONS = frozenset({
     # PCA Network: the binary Excel download — nothing a model can read.
     "workbook",
 })
+# Readable, but they state no business result: reading one does not ground a figure
+# (ai_chat_agent refuses an answer whose numbers come from no data read).
+FRESHNESS_SECTIONS = frozenset({"freshness", "data-freshness"})
+NON_DATA_SECTIONS = FRESHNESS_SECTIONS | {"filters", "filter-options", "facets", "customer-search"}
 # `fresh` bypasses the cockpit cache and fans out to every tile endpoint.
 DENIED_PARAMS = frozenset({"fresh"})
 # Scope params a team clone (`…-t1`, `…-tm2`) accepts but IGNORES — it pins its team
@@ -223,7 +231,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                     "type": "object",
                     "description": (
                         "Optional filters, named exactly as list_report_sections shows for this "
-                        "section. Common ones: range (today|yesterday|wtd|last_week|mtd|last_month|qtd|ytd), start_date / end_date "
+                        "section. Common ones: range (today|yesterday|wtd = this week|last_week|mtd|last_month|qtd|ytd), start_date / end_date "
                         "(YYYY-MM-DD), customer, limit (1-500). Period comparisons use p1_* / p2_*."
                     ),
                     "additionalProperties": {
@@ -253,6 +261,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     ai_chat_compute.COMPUTE_TOOL_DEFINITION,
+    ai_chat_unbilled.UNBILLED_TOOL_DEFINITION,
 ]
 TOOL_NAMES = tuple(t["name"] for t in TOOL_DEFINITIONS)
 
@@ -578,6 +587,15 @@ def _dump(value: Any, limit: int = TOOL_RESULT_MAX_CHARS) -> str:
     return truncate(json.dumps(value, default=str, separators=(",", ":"), ensure_ascii=False), limit)
 
 
+def _result_of(body: Any) -> Any:
+    """The section's JSON without the envelope flag, ``meta`` first: a long row list is cut
+    at the cap, and the totals a report puts in ``meta`` must not go with it."""
+    if not isinstance(body, dict):
+        return body
+    return {**({"meta": body["meta"]} if "meta" in body else {}),
+            **{k: v for k, v in body.items() if k not in ("success", "meta")}}
+
+
 def _forward_headers(identity: dict) -> dict[str, str]:
     """Exactly what the Vercel proxy sends (frontend/app/api/proxy/[...path]/route.ts)."""
     shaped = {k: identity.get(k) for k in ("sub", "email", "name", "roles", "department", "company")}
@@ -612,6 +630,11 @@ class ToolSession:
     freshness: dict[str, str | None] = field(default_factory=dict)
     # The last daily_brief payload, so the route can return its scoreboard (contract §5).
     brief: dict | None = None
+    # Every successful data read of THIS question, uncut: (report keys, payload). Empty =
+    # the answer may not state a new figure (services/ai_chat_grounding.py).
+    data_results: list[tuple[frozenset[str], Any]] = field(default_factory=list)
+    # Name searches and report lists: they can back "2 customers match", never an amount.
+    lookups: list[Any] = field(default_factory=list)
     _accessible: dict[str, dict] | None = None
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
@@ -634,6 +657,8 @@ class ToolSession:
                 return await self._sections(args.get("report_key"))
             if name == "compute":
                 return await self._compute(args)
+            if name == "unbilled_backlog":
+                return await self._unbilled(args.get("over_days"))
             return await self._section(args.get("report_key"), args.get("section"), args.get("params"))
         except (ToolInputError, ai_chat_compute.ComputeInputError) as exc:
             return ToolOutcome(str(exc), is_error=True)
@@ -641,9 +666,23 @@ class ToolSession:
             logger.warning("ai-chat tool %s failed: %s", name, type(exc).__name__)
             return ToolOutcome(f"{name} unavailable ({type(exc).__name__})", is_error=True)
 
-    def data_as_of(self) -> str | None:
-        """Oldest freshness among reports USED; an unknown one counts as yesterday's close."""
-        return answer_as_of([self.freshness.get(k) for k in self.reports_used], cst_today())
+    def reports_for(self, answer: str) -> list[dict]:
+        """The reports the ANSWER rests on, main one first: those whose results hold its
+        figures, then those it names. Every report read when neither says anything."""
+        text = answer.lower()
+        by_figures = ai_chat_grounding.attribute(answer, self.data_results)
+        named = [k for k, r in self.reports_used.items() if k in text or r["title"].lower() in text]
+        keys = [k for k in dict.fromkeys([*by_figures, *named]) if k in self.reports_used]
+        return [self.reports_used[k] for k in keys] or list(self.reports_used.values())
+
+    def data_as_of(self, keys: list[str] | None = None) -> str | None:
+        """Oldest freshness among ``keys`` (default: every report read); an unknown one
+        counts as yesterday's close."""
+        return answer_as_of([self.freshness.get(k) for k in (self.reports_used if keys is None else keys)],
+                            cst_today())
+
+    def _record(self, keys: Any, payload: Any) -> None:
+        self.data_results.append((frozenset(keys), payload))
 
     # ---- access -----------------------------------------------------------
 
@@ -678,6 +717,7 @@ class ToolSession:
             for k, v in sorted(accessible.items())
             if k in CATALOG_KEYS and not _is_denied(k, REPORT_ROUTE_PREFIX.get(k, k))
         ]
+        self.lookups.append(rows)
         return ToolOutcome(_dump(rows, LIST_REPORTS_MAX_CHARS))
 
     async def _get(self, path: str, params: dict | None = None) -> httpx.Response:
@@ -709,7 +749,9 @@ class ToolSession:
         tile_age = oldest_of(t.get("as_of") for t in tiles)
         previous = self.freshness.get(COCKPIT_KEY)
         self.freshness[COCKPIT_KEY] = oldest_of([tile_age, previous]) if previous else tile_age
-        return ToolOutcome(_dump({"generated_at": data.get("generated_at"), "tiles": tiles}))
+        payload = {"generated_at": data.get("generated_at"), "tiles": tiles}
+        self._record([COCKPIT_KEY], payload)
+        return ToolOutcome(_dump(payload))
 
     async def _daily_brief(self) -> ToolOutcome:
         """Per-team snapshot (services/ai_chat_daily_brief.py). Its own, larger cap:
@@ -724,6 +766,8 @@ class ToolSession:
                 self.freshness[key] = oldest_of([stamp, previous]) if previous else stamp
         payload = daily_brief.payload_of(results)
         self.brief = payload
+        if used := {key for result in results for key in result.used}:
+            self._record(used, payload)
         return ToolOutcome(_dump(payload, daily_brief.DAILY_BRIEF_MAX_CHARS))
 
     async def _sections(self, report_key: Any) -> ToolOutcome:
@@ -764,17 +808,62 @@ class ToolSession:
                      "basis": "no load stamp; reports refresh by each close of day"}
         return fresh
 
+    async def _customer_hint(self, report_key: str, query: str | None) -> dict[str, Any]:
+        """{"customer_not_found": …} with the portal's close matches, or {}. Same report, same gate."""
+        if report_key != customer_hint.REPORT_KEY or query is None:
+            return {}
+        read = await self._read_section(report_key, customer_hint.SEARCH_SECTION, {"q": query})
+        if isinstance(read, ToolOutcome):
+            return {}
+        return {"customer_not_found": customer_hint.hint(query, read[2]["data"]["matches"])}
+
     async def _section(self, report_key: Any, section: Any, params: Any) -> ToolOutcome:
         read = await self._read_section(report_key, section, params)
         if isinstance(read, ToolOutcome):
             return read
         prefix, clean, body = read
-        result = {k: v for k, v in body.items() if k != "success"} if isinstance(body, dict) else body
+        result = _result_of(body)
         fresh = await self._fresh_or_close(report_key, prefix, section, body)
-        return ToolOutcome(_dump({
+        query = customer_hint.query_of_params(clean) if customer_hint.found_nothing(result) else None
+        payload = {
             "report": report_key, "section": section, "params": clean,
+            **await self._customer_hint(report_key, query),
             "result": result, "freshness": fresh,
-        }))
+        }
+        if section not in NON_DATA_SECTIONS:
+            self._record([report_key], payload)
+        elif section not in FRESHNESS_SECTIONS:
+            self.lookups.append(result)
+        return ToolOutcome(_dump(payload))
+
+    async def _unbilled(self, over_days: Any) -> ToolOutcome:
+        """Both divisions' unbilled boards, read as the user, plus their sum."""
+        limit = ai_chat_unbilled.MAX_OVER_DAYS
+        if over_days is not None and (isinstance(over_days, bool) or not isinstance(over_days, int)
+                                      or not 0 <= over_days <= limit):
+            raise ToolInputError(f"over_days must be a whole number 0-{limit}")
+        params = {"limit": 1, **({} if over_days is None else {"over_days": over_days})}
+        section = ai_chat_unbilled.SECTION
+        reads = await asyncio.gather(*[self._read_section(key, section, params)
+                                       for _d, key in ai_chat_unbilled.DIVISIONS])
+        rows: list[dict] = []
+        missing: list[dict] = []
+        freshness: dict[str, Any] = {}
+        since = None
+        for (division, key), read in zip(ai_chat_unbilled.DIVISIONS, reads, strict=True):
+            if isinstance(read, ToolOutcome):
+                missing.append({"division": division, "reason": read.content})
+                continue
+            prefix, _clean, body = read
+            rows.append(ai_chat_unbilled.division_row(division, body))
+            since = body["meta"].get("unbilled_from")
+            freshness[division] = await self._fresh_or_close(key, prefix, section, body)
+        if not rows:
+            return ToolOutcome("; ".join(m["reason"] for m in missing),
+                               is_error=any(r.is_error for r in reads if isinstance(r, ToolOutcome)))
+        payload = ai_chat_unbilled.payload_of(rows, missing, over_days, since, freshness)
+        self._record([key for d, key in ai_chat_unbilled.DIVISIONS if d in freshness], payload)
+        return ToolOutcome(_dump(payload))
 
     async def _compute(self, args: dict) -> ToolOutcome:
         """Exact arithmetic over the section's FULL body (never the 6000-char preview)."""
@@ -786,17 +875,22 @@ class ToolSession:
         if isinstance(read, ToolOutcome):
             return read
         prefix, clean, body = read
-        result = {k: v for k, v in body.items() if k != "success"} if isinstance(body, dict) else body
+        result = _result_of(body)
         calc = ai_chat_compute.compute(
             result, rows_path=args.get("rows"), metrics_raw=args.get("metrics"),
             where_raw=args.get("where"), group_by_raw=args.get("group_by"),
             limit_param=clean.get("limit"),
         )
         fresh = await self._fresh_or_close(report_key, prefix, section, body)
-        return ToolOutcome(_dump({
+        nothing = calc["rows_matched"] == 0
+        query = customer_hint.query_of_filters(args.get("where")) or customer_hint.query_of_params(clean)
+        payload = {
             "report": report_key, "section": section, "params": clean,
+            **(await self._customer_hint(report_key, query) if nothing else {}),
             "computation": calc, "freshness": fresh,
-        }))
+        }
+        self._record([report_key], payload)
+        return ToolOutcome(_dump(payload))
 
     async def _freshness(self, key: str, prefix: str, section: str, body: Any) -> Any:
         """The report's own /freshness payload (once per report); records its stalest stamp."""

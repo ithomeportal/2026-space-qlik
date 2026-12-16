@@ -38,7 +38,9 @@ READ_ONLY_EXEMPT_WRITES: frozenset[str] = frozenset(
         "/api/custom/auth/email-code/issue",
         "/api/custom/auth/email-code/verify",
         # A question to the AI assistant is a read: its tools can only GET a report
-        # the caller can already open (`ai_chat_tools`), and it stores nothing.
+        # the caller can already open (`ai_chat_tools`). Its ONE write, the asker's own
+        # standing rules (`ai_chat_rules_store`), is refused for these accounts inside the
+        # route (`ai_chat._is_read_only`), so for them it still stores nothing.
         "/api/custom/ai-chat/ask",
     }
 )

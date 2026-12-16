@@ -22,6 +22,7 @@ def test_scoring_matches_subsets_case_insensitively_with_wildcards():
               "args": {"report_key": "ceo-executive", "params": {"group": "PCA", "start_date": "*"}}}
     good = {"report_key": "CEO-Executive", "section": "x", "params": {"group": "pca", "start_date": "2026-11-01"}}
     assert ev.call_matches(accept, "get_report_section", good)
+    assert ev.call_matches(accept, "get_report_section", {**good, "params": {**good["params"], "group": ["PCA"]}})
     assert not ev.call_matches(accept, "compute", good)
     assert not ev.call_matches(accept, "get_report_section", {**good, "params": {"group": "PCA"}})
     assert not ev.score_item({"accept": [accept]}, None)

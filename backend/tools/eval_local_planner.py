@@ -45,7 +45,9 @@ WILDCARD = "*"
 
 def _value_matches(expected: Any, actual: Any) -> bool:
     if expected == WILDCARD:
-        return actual not in (None, "")
+        return actual not in (None, "", [])
+    if isinstance(actual, list) and len(actual) == 1 and not isinstance(expected, list):
+        actual = actual[0]  # group=["PCA"] is the same call as group="PCA"
     if isinstance(expected, dict):
         return isinstance(actual, dict) and all(_value_matches(v, actual.get(k)) for k, v in expected.items())
     if isinstance(expected, str) and isinstance(actual, str):

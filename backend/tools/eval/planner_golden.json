@@ -1,10 +1,14 @@
 {
   "_about": "Golden questions for the AI chat PLANNER (2026-12-01). Each item lists the acceptable FIRST data-tool calls (after any list_reports / list_report_sections discovery). `args` is a subset match: strings compare case-insensitively, `params` is matched key by key. Run: python -m tools.eval_local_planner --help. Add every real misplanned question here first.",
   "items": [
+    {"id": "pca-vs-hd-vs-gm", "q": "compare all PCA to Home Depot and General Motors last month, include Ryder in GM",
+     "accept": [{"tool": "get_report_section", "args": {"report_key": "ceo-executive", "section": "customer-groups", "params": {"group": "*"}}}]},
+    {"id": "unbilled-over-2", "q": "how many shipments over 2 days from delivery have we not billed, and how much money is it?",
+     "accept": [{"tool": "unbilled_backlog", "args": {"over_days": 2}}]},
     {"id": "pca-combined", "q": "Can you tell me how many loads we've moved for all the different PCAs across the entire corporation, and what is the total margin combined them all to them together",
      "accept": [{"tool": "get_report_section", "args": {"report_key": "ceo-executive", "section": "customer-groups", "params": {"group": "PCA"}}}]},
     {"id": "pca-last-month", "q": "PCA loads and margin last month, all plants combined",
-     "accept": [{"tool": "get_report_section", "args": {"report_key": "ceo-executive", "section": "customer-groups", "params": {"group": "PCA", "start_date": "*", "end_date": "*"}}}]},
+     "accept": [{"tool": "get_report_section", "args": {"report_key": "ceo-executive", "section": "customer-groups", "params": {"group": "PCA", "start_date": "*", "end_date": "*"}}}, {"tool": "get_report_section", "args": {"report_key": "ceo-executive", "section": "customer-groups", "params": {"group": "PCA", "range": "last_month"}}}]},
     {"id": "pca-dfw", "q": "how much did PCA make us in DFW this year?",
      "accept": [{"tool": "get_report_section", "args": {"report_key": "ceo-executive", "section": "customer-groups", "params": {"group": "PCA", "division": "DFW"}}}]},
     {"id": "day-brief", "q": "How is the day looking?",

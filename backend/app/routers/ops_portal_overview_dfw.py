@@ -56,7 +56,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import date, timedelta
-from typing import List, Optional
+from typing import Annotated, List, Optional
 
 from fastapi import APIRouter, Depends, Query, Request
 
@@ -603,11 +603,14 @@ async def hold(
     # Must track hold.py's default — see the CORP factory.
     sort: str = Query("delay_asc"),
     limit: int = Query(500, ge=1, le=2000),
+    over_days: Annotated[Optional[int], Query(ge=0, le=3650)] = None,
     _user: dict = Depends(gate),
 ):
+    """Unbilled backlog: delivered or in-progress loads NOT billed yet. over_days=2 = delivered more than 2 days ago; meta.totals = count and revenue, uncapped."""
     return await opo.hold_board(
         request=request, team=_sub_team(team), customer=customer, lanes=lanes,
-        exclude_lanes=exclude_lanes, sort=sort, limit=limit, _user=_user,
+        exclude_lanes=exclude_lanes, sort=sort, limit=limit,
+        over_days=over_days, _user=_user,
     )
 
 # ---- /cover-forecast (Bruno PDF 2026-07-30 R4) -----------------------

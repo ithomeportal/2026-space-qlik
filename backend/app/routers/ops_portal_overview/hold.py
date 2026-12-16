@@ -124,7 +124,7 @@ board (§5).
 
 from __future__ import annotations
 
-from typing import List, Optional
+from typing import Annotated, List, Optional
 
 from fastapi import Depends, Query, Request
 
@@ -194,9 +194,15 @@ async def hold_board(  # NOT `hold`: `from .hold import hold` in the package
     exclude_lanes: Optional[List[str]] = Query(None),
     sort: str = Query("delay_asc"),
     limit: int = Query(500, ge=1, le=2000),
+    # Annotated, so a direct call that omits it gets None and not a (truthy) Query object.
+    over_days: Annotated[Optional[int], Query(ge=0, le=3650)] = None,
     _user: dict = Depends(require_report_access("ops-portal-overview")),
 ):
-    """Orders on hold — the whole table, narrowed only by the page's filters.
+    """Unbilled backlog: delivered or in-progress loads NOT billed yet. over_days=2 = delivered more than 2 days ago; meta.totals = count and revenue, uncapped.
+
+    The whole table, narrowed only by the page's filters. ``over_days`` (2026-12-16, the
+    AI chat's "over 2 days from delivery not billed") keeps rows whose ``days_to_bill`` is
+    greater than it; rows with no actual delivery have none and drop out.
 
     Deliberately takes the SAME scope params as ``/cover`` and no date params,
     so the frontend can serialise it with ``scopeQs``: a query string that
@@ -228,6 +234,10 @@ async def hold_board(  # NOT `hold`: `from .hold import hold` in the package
         f"br4.ordered_date >= '{UNBILLED_FROM}'::date",
         "UPPER(COALESCE(br4.customer_name,'')) NOT LIKE '%OILTEX%'",
     ]
+    if over_days is not None:
+        # The days_to_bill of an unbilled row, in WHERE so the window totals match the rows.
+        params.append(over_days)
+        parts.append(f"(CURRENT_DATE - win.dest_dep_ts::date) > ${len(params)}")
     if team:
         params.append(_sub_team_param(scope, [team]))
         parts.append(f"{_team_id_col('br4', scope)} = ANY(${len(params)})")
@@ -437,5 +447,6 @@ async def hold_board(  # NOT `hold`: `from .hold import hold` in the package
             # must SAY it dropped them — silent truncation reads as "covered
             # everything" when it did not. See the module docstring.
             "unbilled_from": UNBILLED_FROM,
+            "over_days": over_days,
         },
     }

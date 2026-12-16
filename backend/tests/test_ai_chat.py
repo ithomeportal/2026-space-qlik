@@ -343,7 +343,7 @@ def test_response_shape_matches_contract(client, monkeypatch):
     datetime.fromisoformat(body["generated_at"])
 
 
-def test_model_request_is_built_from_settings_and_the_six_tools(client, monkeypatch):
+def test_model_request_is_built_from_settings_and_the_seven_tools(client, monkeypatch):
     script = _Script(_resp(_text("ok")))
     monkeypatch.setattr(ai_chat_agent, "create_message", script)
     _ask(client, history=[{"role": "user", "content": "earlier q"},
@@ -353,7 +353,7 @@ def test_model_request_is_built_from_settings_and_the_six_tools(client, monkeypa
     assert call["tool_choice"] == "auto"
     assert [t["function"]["name"] for t in call["tools"]] == [
         "list_reports", "ceo_cockpit_summary", "list_report_sections", "get_report_section",
-        "daily_brief", "compute",
+        "daily_brief", "compute", "unbilled_backlog",
     ]
     assert "never invent" in call["system"].lower()
     roles = [m["role"] for m in call["messages"]]
@@ -1026,9 +1026,9 @@ def test_overall_timeout_is_504(client, monkeypatch):
 
 
 def test_overall_budget_fits_inside_the_bot_timeout():
-    bot_timeout_seconds = 150  # teams-chat-ai gives up here
-    assert ai_chat.AI_CHAT_TIMEOUT_SECONDS <= 120
-    assert ai_chat.AI_CHAT_TIMEOUT_SECONDS < bot_timeout_seconds
+    relay_timeout_seconds = 115  # the hub's portal relay gives up here (its shortest wait)
+    rule_queries_seconds = 10  # one read before the answer, one save after it
+    assert ai_chat.AI_CHAT_TIMEOUT_SECONDS + rule_queries_seconds < relay_timeout_seconds
 
 
 def test_model_call_budget_settings():

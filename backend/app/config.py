@@ -138,6 +138,10 @@ class Settings(BaseSettings):
     LOCAL_LLM_ANALYST_URL: str = ""
     # Served model name override. Empty = "analyst" (vLLM --served-model-name).
     SPACE_AI_MODEL: str = ""
+    # Every money / % / count in the final answer is compared with the tool results
+    # (services/ai_chat_grounding.py). log = log the unsupported ones (default) ·
+    # enforce = one retry, then a visible caveat · off. Any other value means log.
+    AI_CHAT_NUMBER_CHECK: str = "log"
     # HS256 secret shared ONLY with the teams-chat-ai bot (≥ 32 bytes). Verifies
     # `X-Bot-Assertion` on the ask route. ⚠ FAILS CLOSED: unset/short ⇒ every
     # assertion is a 401. Deliberately NOT PROXY_SHARED_SECRET — that one lets

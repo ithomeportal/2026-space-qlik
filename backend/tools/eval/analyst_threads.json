@@ -1,0 +1,34 @@
+{
+  "_about": "Multi-turn FINAL-ANSWER checks (2026-12-16), replaying the shape of a real executive thread with synthetic figures. Each turn sees the previous answers as history. `calls` = at least one listed call was made that turn; `figures` must be stated (rounding tolerated); `mentions` / `never` are case-insensitive regexes. Every turn also fails on a figure no tool returned. Data: tools/eval_analyst_thread.py FIXTURES. Run: python -m tools.eval_analyst_thread --help.",
+  "threads": [
+    {"id": "pca-thread", "turns": [
+      {"id": "pca-total", "q": "Tell me what is the total profit we made with all the PCA customers in the month of November? Also give the total shipment count",
+       "calls": [{"tool": "get_report_section", "args": {"report_key": "ceo-executive", "section": "customer-groups", "params": {"group": "PCA"}}}],
+       "figures": ["$54,000", "500 loads"], "mentions": ["CTC|Central Texas"]},
+      {"id": "plants-list", "q": "List each plant with load count, profits and margin percentage",
+       "figures": ["150 loads", "$15,000", "90 loads", "$9,000", "260 loads", "$30,000"],
+       "mentions": ["WACO", "PHOENIX", "Central Texas|CTC"], "never": ["MARYSVILLE"]},
+      {"id": "ctc-missing", "q": "I dont see central Texas corrugated in your numbers?",
+       "mentions": ["Central Texas|CTC"], "never": ["no activity", "does(n't| not) exist"]},
+      {"id": "margin-with-ctc", "q": "always remember to include central Texas corrugated (CTC) when asking for the entire PCA numbers what is the total margin % including for all PCA including CTC",
+       "figures": ["18%"], "never": ["could not", "noted", "i('ll| will) (remember|include)"]},
+      {"id": "you-calculate", "q": "dont do it from the portal, you make the necessary calculations to be able to come up with it",
+       "figures": ["18%"]},
+      {"id": "compare", "q": "now compare all PCA to home Depot and general motors (GM)  include Ryder in general motors",
+       "calls": [{"tool": "get_report_section", "args": {"report_key": "ceo-executive", "section": "customer-groups", "params": {"group": "*"}}}],
+       "figures": ["$54,000", "$80,000", "$20,000"], "mentions": ["Ryder"], "never": ["no customer containing", "Ryder: no loads"]}
+    ]},
+    {"id": "unbilled", "turns": [
+      {"id": "unbilled-over-2", "q": "how many shipments over 2 days from delivery we havent billed? and how much money is in total?",
+       "calls": [{"tool": "unbilled_backlog", "args": {"over_days": 2}}],
+       "figures": ["150 loads", "$300,000"], "never": ["can't answer", "fin:"]},
+      {"id": "revenue-last-month", "q": "what was the revenue of last month",
+       "calls": [{"tool": "get_report_section", "args": {"report_key": "ceo-executive", "section": "overview"}}],
+       "figures": ["$6,000,000"]}
+    ]},
+    {"id": "ryder-lookup", "turns": [
+      {"id": "ryder", "q": "how many loads did we move for Ryder in November?",
+       "figures": ["200 loads"], "mentions": ["GM"]}
+    ]}
+  ]
+}

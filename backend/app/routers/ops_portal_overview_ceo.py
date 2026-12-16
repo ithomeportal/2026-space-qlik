@@ -70,7 +70,7 @@ not an error, it is a filter that stops applying).
 from __future__ import annotations
 
 from datetime import date
-from typing import List, Optional
+from typing import Annotated, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 
@@ -750,13 +750,15 @@ async def hold_board(
     exclude_lanes: Optional[List[str]] = Query(None),
     sort: str = Query('delay_asc'),
     limit: int = Query(500),
+    over_days: Annotated[Optional[int], Query(ge=0, le=3650)] = None,
     _user: dict = Depends(gate),
 ):
+    """Unbilled backlog: delivered or in-progress loads NOT billed yet. over_days=2 = delivered more than 2 days ago; meta.totals = count and revenue, uncapped."""
     scope = scope_of(request)
     return await opo.hold_board(
         request=request, team=_sub_team(scope, team), customer=customer,
         lanes=lanes, exclude_lanes=exclude_lanes, sort=sort, limit=limit,
-        _user=_user,
+        over_days=over_days, _user=_user,
     )
 
 @r.get("/{division}/service-incident-by-customer")

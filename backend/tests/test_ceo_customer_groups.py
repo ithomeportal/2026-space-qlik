@@ -2,7 +2,7 @@
 
 The CEO asked for loads + total margin "for all the different PCAs"; the assistant
 could only filter one exact customer name. These pin the section that answers it:
-the membership rule (prefix "PCA ", CTC NOT included — owner decision), the SAME
+the membership rule (prefix "PCA " + CTC — owner decision 2026-12-16, test file of that date), the SAME
 scope as every CEO Executive panel, one population for members + total (§96), no
 cap on members, and the report gate.
 """
@@ -89,11 +89,11 @@ def app_with(monkeypatch):
 # ---------------------------------------------------------------- membership rule
 
 
-def test_pca_is_a_name_prefix_with_the_space_and_ctc_is_not_a_member():
+def test_pca_is_a_name_prefix_with_the_space_plus_ctc():
     pca = CUSTOMER_GROUPS["PCA"]
     assert pca.name_prefix == "PCA "
-    assert pca.extra_names == (), "owner 2026-12-01: CTC (CENTRATX) is NOT part of PCA"
-    assert "CENTRAL TEXAS" not in pca.rule.upper()
+    assert pca.extra_names == ("CENTRAL TEXAS CORRUGATED",), "owner 2026-12-16: CTC (CENTRATX) IS part of PCA"
+    assert "CENTRAL TEXAS" in pca.rule.upper()
 
 
 def test_resolve_group_is_case_insensitive_and_rejects_unknown():

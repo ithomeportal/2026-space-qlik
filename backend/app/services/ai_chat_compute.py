@@ -26,6 +26,7 @@ from typing import Any
 
 MAX_METRICS = 6
 MAX_FILTERS = 4
+MAX_IN_VALUES = 30
 MAX_GROUPS_RETURNED = 25
 # The tool result (report, params, freshness + this) is cut at 6000 chars; the computation
 # keeps itself under this budget by dropping trailing groups and SAYING so (augie review).
@@ -44,14 +45,16 @@ TOTAL_LABELS = frozenset({"TOTAL", "TOTALS", "GRAND TOTAL", "TOTAL COMPANY", "AL
 TOTAL_LABEL_KEYS = frozenset({"label", "group", "team", "division", "category", "row", "segment",
                               "scope", "level", "type"})
 _AVG_PLACES = Decimal("0.0001")
-METRIC_OPS = ("sum", "count", "avg", "min", "max")
-FILTER_OPS = ("eq", "ne", "starts_with", "contains", "gt", "gte", "lt", "lte")
+_RATIO_PLACES = Decimal("0.000001")
+_PERCENT_PLACES = Decimal("0.01")
+METRIC_OPS = ("sum", "count", "avg", "min", "max", "ratio")
+FILTER_OPS = ("eq", "ne", "in", "starts_with", "contains", "gt", "gte", "lt", "lte")
 
 COMPUTE_TOOL_DEFINITION: dict[str, Any] = {
     "name": "compute",
     "description": (
         "Exact arithmetic over ONE report section's rows, done by the portal in code — use it "
-        "whenever the answer needs a total, count, average, min/max or a per-group figure the "
+        "whenever the answer needs a total, count, average, min/max, ratio or a per-group figure the "
         "report does not state itself (e.g. summing several customers, counting rows that match "
         "a filter). It reads the section with the same access rules as get_report_section, over "
         "its FULL rows (not the truncated preview). Give the list with `rows` (a dotted path such "
@@ -75,13 +78,14 @@ COMPUTE_TOOL_DEFINITION: dict[str, Any] = {
             "where": {
                 "type": "array",
                 "maxItems": MAX_FILTERS,
-                "description": "Row filters, all must match (case-insensitive for text).",
+                "description": "Row filters, all must match (case-insensitive for text). in = any of a list.",
                 "items": {
                     "type": "object",
                     "properties": {
                         "column": {"type": "string"},
                         "op": {"type": "string", "enum": list(FILTER_OPS)},
-                        "value": {"type": ["string", "number"]},
+                        "value": {"type": ["string", "number", "array"],
+                                  "items": {"type": ["string", "number"]}},
                     },
                     "required": ["column", "op", "value"],
                     "additionalProperties": False,
@@ -97,6 +101,11 @@ COMPUTE_TOOL_DEFINITION: dict[str, Any] = {
                     "properties": {
                         "op": {"type": "string", "enum": list(METRIC_OPS)},
                         "column": {"type": "string", "description": "Not needed for count."},
+                        "denominator": {
+                            "type": "string",
+                            "description": "ratio only: sum(column) / sum(denominator), e.g. margin % = "
+                                           "profit / revenue.",
+                        },
                     },
                     "required": ["op"],
                     "additionalProperties": False,
@@ -117,9 +126,12 @@ class ComputeInputError(ValueError):
 class Metric:
     op: str
     column: str | None
+    denominator: str | None = None
 
     @property
     def name(self) -> str:
+        if self.denominator:
+            return f"{self.op}_{self.column}_per_{self.denominator}"
         return f"{self.op}_{self.column}" if self.column else self.op
 
 
@@ -146,9 +158,19 @@ def parse_metrics(raw: Any) -> list[Metric]:
         column = item.get("column")
         if item["op"] == "count":
             metrics.append(Metric("count", None if column in (None, "") else _name(column, "column")))
+        elif item["op"] == "ratio":
+            metrics.append(Metric("ratio", _name(column, "ratio column"),
+                                  _name(item.get("denominator"), "ratio denominator")))
         else:
             metrics.append(Metric(item["op"], _name(column, f"{item['op']} column")))
     return metrics
+
+
+def _check_value(value: Any) -> None:
+    if isinstance(value, bool) or not isinstance(value, str | int | float):
+        raise ComputeInputError("filter value must be a string or a number (a list only with op in)")
+    if isinstance(value, str) and len(value) > 100:
+        raise ComputeInputError("filter value is too long")
 
 
 def parse_filters(raw: Any) -> list[Filter]:
@@ -161,10 +183,13 @@ def parse_filters(raw: Any) -> list[Filter]:
         if not isinstance(item, dict) or item.get("op") not in FILTER_OPS:
             raise ComputeInputError(f"each filter needs op in {', '.join(FILTER_OPS)}")
         value = item.get("value")
-        if isinstance(value, bool) or not isinstance(value, str | int | float):
-            raise ComputeInputError("filter value must be a string or a number")
-        if isinstance(value, str) and len(value) > 100:
-            raise ComputeInputError("filter value is too long")
+        if item["op"] == "in":
+            if not isinstance(value, list) or not 1 <= len(value) <= MAX_IN_VALUES:
+                raise ComputeInputError(f"in needs a list of 1-{MAX_IN_VALUES} values")
+            for one in value:
+                _check_value(one)
+        else:
+            _check_value(value)
         if item["op"] in ("gt", "gte", "lt", "lte") and to_decimal(value) is None:
             raise ComputeInputError(f"{item['op']} needs a number (dates are not compared) — use eq / starts_with")
         filters.append(Filter(_name(item.get("column"), "filter column"), item["op"], value))
@@ -232,24 +257,28 @@ def _text(value: Any) -> str:
     return "" if value is None else str(value).strip().upper()
 
 
+def _equal(cell: Any, value: Any) -> bool:
+    left, right = to_decimal(cell), to_decimal(value)
+    if left is not None and right is not None:
+        return left == right
+    return _text(cell) == _text(value)
+
+
 def _matches(row: dict, flt: Filter) -> bool:
     if flt.column not in row:
         return False
     cell = row[flt.column]
+    if flt.op == "in":
+        return any(_equal(cell, v) for v in flt.value)
     if flt.op in ("gt", "gte", "lt", "lte"):
         left, right = to_decimal(cell), to_decimal(flt.value)
         if left is None or right is None:
             return False
         return {"gt": left > right, "gte": left >= right, "lt": left < right, "lte": left <= right}[flt.op]
-    left_num, right_num = to_decimal(cell), to_decimal(flt.value)
-    if flt.op in ("eq", "ne") and left_num is not None and right_num is not None:
-        equal = left_num == right_num
-    else:
-        equal = _text(cell) == _text(flt.value)
     if flt.op == "eq":
-        return equal
+        return _equal(cell, flt.value)
     if flt.op == "ne":
-        return not equal
+        return not _equal(cell, flt.value)
     # The filter value is NOT trimmed: "PCA " (with its space) must not match "PCAMATIC".
     needle = "" if flt.value is None else str(flt.value).upper()
     if flt.op == "starts_with":
@@ -282,7 +311,27 @@ def is_total_row(row: dict) -> bool:
                for k in TOTAL_LABEL_KEYS)
 
 
+def _ratio(metric: Metric, rows: list[dict]) -> dict[str, Any]:
+    """sum(column) / sum(denominator) over the rows that carry both (one population, §96)."""
+    pairs = [(n, d) for r in rows if (n := to_decimal(r.get(metric.column))) is not None
+             and (d := to_decimal(r.get(metric.denominator))) is not None]
+    top = sum((n for n, _ in pairs), Decimal(0))
+    bottom = sum((d for _, d in pairs), Decimal(0))
+    out: dict[str, Any] = {
+        "metric": metric.name, "rows_used": len(pairs), "rows_skipped": len(rows) - len(pairs),
+        "numerator_sum": _exact(top), "denominator_sum": _exact(bottom),
+        "kind": "weighted ratio: sum / sum, not an average of the row ratios",
+    }
+    if bottom <= 0:  # a negative denominator flips the sign: a loss would read as a margin (§113)
+        return {**out, "value": None, "note": "the denominator sum is not positive, so there is no ratio"}
+    value = top / bottom
+    return {**out, "value": format(value.quantize(_RATIO_PLACES, rounding=ROUND_HALF_UP), "f"),
+            "as_percent": format((value * 100).quantize(_PERCENT_PLACES, rounding=ROUND_HALF_UP), "f")}
+
+
 def _evaluate(metric: Metric, rows: list[dict]) -> dict[str, Any]:
+    if metric.op == "ratio":
+        return _ratio(metric, rows)
     if metric.op == "count":
         if metric.column is None:
             return {"metric": metric.name, "value": len(rows), "rows_used": len(rows)}
@@ -322,7 +371,7 @@ def compute(result: Any, *, rows_path: Any, metrics_raw: Any, where_raw: Any,
     path, listed = locate_rows(result, rows_path)
     rows = [r for r in listed if not is_total_row(r)]
     columns = set().union(*(r.keys() for r in rows)) if rows else set()
-    wanted = {m.column for m in metrics if m.column} | {f.column for f in filters}
+    wanted = {c for m in metrics for c in (m.column, m.denominator) if c} | {f.column for f in filters}
     if group_by:
         wanted.add(group_by)
     missing = sorted(c for c in wanted if rows and c not in columns)

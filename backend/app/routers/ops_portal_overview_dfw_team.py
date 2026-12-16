@@ -52,6 +52,8 @@ Measured/asserted in ``tests/test_ops_portal_dfw_team_scope.py``.
 # ruff: noqa: B008
 from __future__ import annotations
 
+from typing import Annotated
+
 import asyncio
 from datetime import date
 
@@ -417,11 +419,14 @@ def _make_team_router(tm: str) -> APIRouter:
         # Must track hold.py's default (test_ops_portal_hold.py).
         sort: str = Query("delay_asc"),
         limit: int = Query(500, ge=1, le=2000),
+        over_days: Annotated[int | None, Query(ge=0, le=3650)] = None,
         _user: dict = Depends(gate),
     ):
+        """Unbilled backlog: delivered or in-progress loads NOT billed yet. over_days=2 = delivered more than 2 days ago; meta.totals = count and revenue, uncapped."""
         return await dfw.hold(
             request=request, team=tm, customer=customer, lanes=lanes,
-            exclude_lanes=exclude_lanes, sort=sort, limit=limit, _user=_user,
+            exclude_lanes=exclude_lanes, sort=sort, limit=limit,
+            over_days=over_days, _user=_user,
         )
 
     @r.get("/cover-forecast")
