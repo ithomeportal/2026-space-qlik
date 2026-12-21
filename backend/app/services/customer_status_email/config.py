@@ -143,6 +143,9 @@ REPORTS: tuple[CustomerReport, ...] = (
             Destination("NEFAJUCH", ("NEFAB JUAREZ",), tz=TZ_MOUNTAIN_US),
             Destination("TECNCHCI", ("TECNO CORRUGADOS",), tz=TZ_MX_CENTRAL),
             Destination("PCAEELTX", ("PCA EL PASO",), tz=TZ_MOUNTAIN_US),
+            # Ops 2026-12-21 (Magaly; PCA's Franchesca Rico noticed them missing from the
+            # 12:00 report): Molduras, Juarez CH — loads 0357027/28 + 0357161/62/63.
+            Destination("MOLDJUCH", ("MOLDURAS PRODUCTOS Y SERVICIOS",), tz=TZ_MOUNTAIN_US),
         ),
         send_hours=SCHEDULE,
         to=_PCA_TEAM,

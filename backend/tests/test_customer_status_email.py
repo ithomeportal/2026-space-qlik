@@ -66,7 +66,8 @@ def test_every_template_destination_code_is_configured():
                        "CORRSAJ1",  # Ops 2026-12-07
                        "ALPIGUJA",  # Ops 2026-12-08
                        "FIBRAPNX", "SANTSAPU", "JJCAESNX"},  # Ops 2026-12-10
-        "pca-el-paso": {"ABMAJUCI", "DIGSJUCI", "NEFAJUCH", "TECNCHCI", "PCAEELTX"},
+        "pca-el-paso": {"ABMAJUCI", "DIGSJUCI", "NEFAJUCH", "TECNCHCI", "PCAEELTX",
+                        "MOLDJUCH"},  # Ops 2026-12-21
         "pca-reynosa": {"REYNOSA", "REGIRITM", "AGEBRETM", "WOORRETM"},
     }
     got = {r.key: {d.code for d in r.destinations} for r in config.REPORTS}
@@ -943,6 +944,19 @@ def test_ops_request_2026_12_10_three_destinations_in_laredo():
         for other in config.REPORTS:
             if other.key != "pca-laredo":
                 assert m(other, name, city) is None
+
+
+def test_ops_request_2026_12_21_molduras_in_el_paso():
+    """Ops 2026-12-21: PCA asked why Molduras was not listed (5 loads in progress).
+    McLeod stores 'Molduras Productos y Servicios', delivering to JUAREZ, CH."""
+    m = config.match_destination
+    name, city = "Molduras Productos y Servicios", "JUAREZ, CH"
+    dest = m(EL_PASO, name, city)
+    assert dest is not None
+    assert (dest.code, dest.tz) == ("MOLDJUCH", config.TZ_MOUNTAIN_US)
+    for other in config.REPORTS:
+        if other.key != "pca-el-paso":
+            assert m(other, name, city) is None
 
 
 # ---------------------------------------------------------------------------
