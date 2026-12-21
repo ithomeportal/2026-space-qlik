@@ -89,6 +89,8 @@ ITEMS: tuple[Item, ...] = (
     Item("loans", "LAMBOPAY, Lamborghini Urus loan (2100-44)", "ltl:210044", "day", 25),
     Item("loans", "LEAFBACT, Barracuda (2100-45)", "ltl:210045", "day", 21),
     Item("loans", "TXPBRAM1, TxPB 2024 RAM 1500 (2100-47)", "ltl:210047", "day", 5),
+    # Finance 2026-12-21 ("also feed the cashflow in Space"); paid by bank on the 10th.
+    Item("loans", "CANONFIL, Canon Financial – Lenovo Server SR650 V4 (2100-48)", "ltl:210048", "day", 10),
     Item("shareholder_distribution", "HELOC credit / Shareholder distribution (3000-03)",
          "equity:300003", "day", 1),
     Item("seek_loan", "Transfer to SEEK – equipment rent loan (1800-04)", "ic:180004", "day", MONTH_END),

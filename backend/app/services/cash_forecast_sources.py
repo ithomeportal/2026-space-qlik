@@ -154,9 +154,13 @@ SHIPPED_FRESH_SQL = "SELECT MAX(updated_dt) FROM mcleod_gld_budget_report_v4"
 #: AP invoices are excluded from the AP column so nothing is counted twice.
 #: McLeod vendor CODES (UNLK ``ap_reports.vendor_code``, added the same day).
 #: AETNAINC (medical, payroll 6100-03) added 2026-12-08 on Finance's confirmation.
+#: CANONFIL (Canon Financial – Lenovo server loan 2100-48) added 2026-12-21 with
+#: its Sandbox loan line: its AP voucher is the loan instalment (only 2100-48
+#: principal, 6114-01 interest and 6110-05 fees ever carry the code).
 AP_CASHFLOW_EXCLUDED_CODES = (
     "HUMANSMX", "ADPPAYNA", "ERICKMTX", "ALLIEOTX", "BMWGROUP", "BALBOACA", "LEARJENA",
     "LAMBOPAY", "LEAFBACT", "TXPBRAM1", "MENDOZAI", "SECURITX", "PROSPETX", "AETNAINC",
+    "CANONFIL",
 )
 _AP_CODE_EXCL = _sql_list(AP_CASHFLOW_EXCLUDED_CODES)
 

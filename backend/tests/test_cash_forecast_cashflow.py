@@ -244,7 +244,8 @@ def test_lock_overrides_live_values_and_history_keeps_its_row():
 def test_ap_cashflow_sql_excludes_every_pdf_vendor_code():
     for code in ("HUMANSMX", "ADPPAYNA", "ERICKMTX", "ALLIEOTX", "BMWGROUP", "BALBOACA", "LEARJENA",
                  "LAMBOPAY", "LEAFBACT", "TXPBRAM1", "MENDOZAI", "SECURITX", "PROSPETX",
-                 "AETNAINC"):  # AETNAINC: Finance confirmed 2026-12-08 (6100-03 payroll)
+                 "AETNAINC",  # AETNAINC: Finance confirmed 2026-12-08 (6100-03 payroll)
+                 "CANONFIL"):  # CANONFIL: Canon / Lenovo loan line 2100-48 (2026-12-21)
         assert f"'{code}'" in cs.AP_CASHFLOW_SQL
     assert cs.FINANCIAL_STATEMENTS["promises"] == cs.PROMISES_SQL
     assert "kind = 'promise_to_pay' AND status = 'open'" in cs.PROMISES_SQL
@@ -422,3 +423,14 @@ async def test_unlk_client_sends_the_scoped_key_caches_and_never_echoes_errors(m
     sb, err = await cu.load_sandbox([2026])
     assert sb is None and "not configured" in err
     cu.clear_cache()
+
+
+def test_canon_lenovo_loan_line_2026_12_21():
+    """Finance 2026-12-21: GL 2100-48 feeds the Loans column, paid on the 10th."""
+    from app.services.cash_forecast_pnl import ITEMS
+    items = [i for i in ITEMS if i.key == "ltl:210048"]
+    assert len(items) == 1
+    item = items[0]
+    assert (item.column, item.rule, item.day) == ("loans", "day", 10)
+    assert item.concept.startswith("CANONFIL")
+    assert len({i.key for i in ITEMS}) == len(ITEMS)
