@@ -2,7 +2,7 @@
 
 Owner decision: from 2026-11-05 bkimbark@ is an external Financial Advisor, read-only
 in every /BOT app. Space has no viewer role (24 write routes use
-`require_report_access`, so whoever reads a report can write it), and his TagRoles must
+`require_report_access`, so whoever reads a report can write it), and TagRoles must
 stay so the reports stay visible. So the rule is enforced here, ahead of every router,
 including any added later.
 
@@ -28,7 +28,14 @@ from app.config import settings
 
 logger = logging.getLogger(__name__)
 
-READ_ONLY_EMAILS: frozenset[str] = frozenset({"bkimbark@unilinktransportation.com"})
+READ_ONLY_EMAILS: frozenset[str] = frozenset(
+    {
+        "bkimbark@unilinktransportation.com",
+        # Sales Director: sees the executive and finance reports, view only
+        # (owner decision 2026-12-28).
+        "andy@unilinktransportation.com",
+    }
+)
 
 SAFE_METHODS: frozenset[str] = frozenset({"GET", "HEAD", "OPTIONS"})
 

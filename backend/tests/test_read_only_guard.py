@@ -29,6 +29,7 @@ from app.routers.read_only_guard import READ_ONLY_EMAILS, READ_ONLY_EXEMPT_WRITE
 SECRET = "proxy-secret-for-tests"
 HIS_EMAIL = "bkimbark@unilinktransportation.com"
 HIS_ID = "5ea68aac-51a9-4c8c-921c-33cfdf4b2618"
+SALES_DIRECTOR_EMAIL = "andy@unilinktransportation.com"
 OTHER_ID = "11111111-2222-3333-4444-555555555555"
 SAFE = {"GET", "HEAD", "OPTIONS"}
 PROBE_NOTE = "/api/custom/booker-performance-scorecard/note"
@@ -71,8 +72,15 @@ def _is_guard_refusal(res) -> bool:
     return res.status_code == 403 and res.json().get("code") == read_only_guard.REFUSAL_CODE
 
 
-def test_the_list_holds_exactly_this_one_normalised_address():
-    assert READ_ONLY_EMAILS == frozenset({HIS_EMAIL})
+def test_the_list_holds_exactly_these_normalised_addresses():
+    assert READ_ONLY_EMAILS == frozenset({HIS_EMAIL, SALES_DIRECTOR_EMAIL})
+
+
+def test_the_sales_director_reads_and_never_writes(client):
+    roles = ["Sales", "Executive", "Finance", "CFO"]
+    headers = _headers(SALES_DIRECTOR_EMAIL, sub=OTHER_ID, roles=roles)
+    assert _is_guard_refusal(client.put(PROBE_NOTE, headers=headers, json={}))
+    assert client.get("/api/user/preferences", headers=headers).status_code == 200
 
 
 def test_route_inventory_is_real():
