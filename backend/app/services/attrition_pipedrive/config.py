@@ -36,7 +36,6 @@ MAX_FEED_AGE_HOURS = 6
 CC_ALWAYS: tuple[str, ...] = (
     "emendoza@unilinktransportation.com",
     "andy@unilinktransportation.com",
-    "iris@unilinktransportation.com",
 )
 
 

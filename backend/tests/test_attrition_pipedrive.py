@@ -74,7 +74,7 @@ def test_routing_is_the_request_pdf():
     assert r["TEAM4"].notify_to == (f"evalenzuela{u}", f"mperezn{u}", f"janaya{u}")
     assert r["TEAM-DFW"].notify_to == (f"jennifer{u}", f"ctorres{u}", f"christian{u}")
     for t in r.values():
-        assert t.notify_cc == (f"emendoza{u}", f"andy{u}", f"iris{u}")
+        assert t.notify_cc == (f"emendoza{u}", f"andy{u}")
 
 
 def test_every_recipient_is_a_company_domain():
@@ -82,7 +82,7 @@ def test_every_recipient_is_a_company_domain():
 
     for t in cfg.ROUTING.values():
         allowed, blocked = partition_recipients(list(t.notify_to) + list(t.notify_cc))
-        assert not blocked and len(allowed) == 6
+        assert not blocked and len(allowed) == 5
 
 
 # ---------------------------------------------------------------------------
