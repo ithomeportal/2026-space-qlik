@@ -1,11 +1,11 @@
 "use client"
 
-import { fmtDay, fmtMonth, fmtPct1, fmtRate, mergeSeries, type FreightMarket } from "@/lib/freight-market-api"
+import { fmtDay, fmtMonth, fmtPct1, fmtRate, mergeSeries, seasonalFall, type FreightMarket } from "@/lib/freight-market-api"
 import { LineCard } from "./LineCard"
 
 export function Charts({ data }: { data: FreightMarket }) {
   const c = data.charts
-  const fall = data.season.spot
+  const fall = seasonalFall(data.season.spot)
   const index = (v: number) => v.toFixed(1)
   return (
     <section>

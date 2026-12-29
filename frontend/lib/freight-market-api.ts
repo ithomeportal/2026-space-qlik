@@ -56,6 +56,9 @@ export interface FreightMarket {
   scenario: { from: string; to: string; target_margin: number; segments: Segment[] }
 }
 
+/** The e-mail speaks of the season only from a 3% fall; the lowest later point can also be ABOVE the start. */
+export const seasonalFall = (s: SeasonFall | null): SeasonFall | null => (s && s.change <= -3 ? s : null)
+
 export type ChartRow = { date: string } & Record<string, number | string | null>
 
 /** One row per date; a series without a value that day stays null, so its line never invents a point. */

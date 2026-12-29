@@ -2,7 +2,7 @@
 
 import { useState } from "react"
 import { FlaskConical } from "lucide-react"
-import { fmtDay, fmtMoney, fmtMove, fmtPct1, fmtRate, type FreightMarket } from "@/lib/freight-market-api"
+import { fmtDay, fmtMoney, fmtMove, fmtPct1, fmtRate, seasonalFall, type FreightMarket } from "@/lib/freight-market-api"
 import { breakEvenCostChange, companyWith, perMile, project, sellChangeForTarget, shownChange, totals, type Levers, type Totals } from "@/lib/freight-scenario"
 import { Panel, TD, TH } from "./ui"
 
@@ -53,7 +53,7 @@ export function ScenarioSliders({ data }: { data: FreightMarket }) {
   const then = project(seg, levers)
   const need = sellChangeForTarget(seg, levers)
   const even = breakEvenCostChange(seg, levers)
-  const fall = data.season.spot
+  const fall = seasonalFall(data.season.spot)
   const presets: { label: string; levers: Levers }[] = [
     { label: "Trucks cost 5% more", levers: { ...zero, cost: 5 } },
     { label: "Trucks cost 10% more", levers: { ...zero, cost: 10 } },

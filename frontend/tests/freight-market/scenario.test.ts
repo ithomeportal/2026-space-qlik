@@ -1,6 +1,6 @@
 import { describe, it, expect } from "../pca-network/expect"
 import { breakEvenCostChange, companyWith, perMile, project, sellChangeForTarget, shownChange, type Segment } from "../../lib/freight-scenario"
-import { mergeSeries } from "../../lib/freight-market-api"
+import { mergeSeries, seasonalFall } from "../../lib/freight-market-api"
 
 const all: Segment = { key: "all", name: "All", loads: 200, revenue: 200000, cost: 170000, miles: null }
 const van: Segment = { key: "van", name: "Van", loads: 100, revenue: 100000, cost: 90000, miles: 50000 }
@@ -36,6 +36,13 @@ describe("freight scenario", () => {
   it("the change printed is the difference of the numbers printed", () => {
     expect(shownChange(3.4572, 3.8029, 2)).toBe(0.34)
     expect(shownChange(198740.4, 198740.4, 0)).toBe(0)
+  })
+  it("a season that rose is never called a fall", () => {
+    const s = { from: "2025-12-16", lowDate: "2025-12-17" }
+    expect(seasonalFall({ ...s, change: 0.1 })).toBe(null)
+    expect(seasonalFall({ ...s, change: -2.9 })).toBe(null)
+    expect(seasonalFall({ ...s, change: -8.9 })?.change).toBe(-8.9)
+    expect(seasonalFall(null)).toBe(null)
   })
   it("merges series by date and leaves a gap where one has no value", () => {
     expect(mergeSeries({ a: [{ date: "2026-12-02", value: 2 }], b: [{ date: "2026-12-01", value: 1 }, { date: "2026-12-02", value: 3 }] })).toEqual([
