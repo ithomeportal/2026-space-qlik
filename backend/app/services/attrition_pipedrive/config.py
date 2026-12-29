@@ -62,7 +62,7 @@ MONICA = Person("Monica Perez", "mperezn@unilinktransportation.com")
 CHRISTIAN = Person("Christian Mendoza", "christian@unilinktransportation.com")
 MIGUEL = Person("Miguel Millan", "miguel@unilinktransportation.com")
 EDUARDO = Person("Eduardo Valenzuela", "evalenzuela@unilinktransportation.com")
-PATRICIO = Person("Patricio Villarreal", "pvillarreal@unilinktransportation.com")
+JENNIFER = Person("Jennifer Alanis", "jennifer@unilinktransportation.com")
 JANAYA = "janaya@unilinktransportation.com"
 
 ROUTING: dict[str, TeamRouting] = {
@@ -73,8 +73,9 @@ ROUTING: dict[str, TeamRouting] = {
         TeamRouting("TEAM3", SERGIO, EDUARDO, (EDUARDO.email, SERGIO.email, JANAYA)),
         TeamRouting("TEAM4", MONICA, EDUARDO, (EDUARDO.email, MONICA.email, JANAYA)),
         TeamRouting(
-            "TEAM-DFW", CHRISTIAN, PATRICIO,
-            (PATRICIO.email, "ctorres@unilinktransportation.com", CHRISTIAN.email),
+            # Sales was Patricio Villarreal until 2026-12-28; Jennifer took over (owner, 2026-12-29).
+            "TEAM-DFW", CHRISTIAN, JENNIFER,
+            (JENNIFER.email, "ctorres@unilinktransportation.com", CHRISTIAN.email),
         ),
     )
 }

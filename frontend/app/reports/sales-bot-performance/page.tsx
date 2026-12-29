@@ -24,7 +24,7 @@ type TabKey = (typeof TABS)[number]["k"]
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 // A bookmarked ?rep= the backend does not know would 422 every section.
-const REP_KEYS: readonly string[] = ["eduardo", "iris", "miguel", "patricio"]
+const REP_KEYS: readonly string[] = ["eduardo", "iris", "jennifer", "miguel", "patricio"]
 const RANGE_KEYS: readonly string[] = [...RANGES.map((r) => r.k), "custom"]
 const URL_KEYS: Record<Exclude<keyof Filters, "range">, string> = {
   start: "start", end: "end", search: "q", division: "division", rep: "rep",

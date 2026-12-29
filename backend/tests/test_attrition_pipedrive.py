@@ -39,7 +39,7 @@ USERS = {e: i for i, e in enumerate(cfg.REQUIRED_USER_EMAILS, start=100)}
 NAMES = {
     USERS[cfg.JULIO.email]: "Julio Rodriguez", USERS[cfg.RUBEN.email]: "Ruben Rodriguez",
     USERS[cfg.MIGUEL.email]: "Miguel Millan", USERS[cfg.EDUARDO.email]: "Eduardo Valenzuela",
-    USERS[cfg.PATRICIO.email]: "Patricio Villarreal", USERS[cfg.SERGIO.email]: "Sergio",
+    USERS[cfg.JENNIFER.email]: "Jennifer Alanis", USERS[cfg.SERGIO.email]: "Sergio",
     USERS[cfg.MONICA.email]: "Monica Perez", USERS[cfg.CHRISTIAN.email]: "Christian Mendoza",
     999: "JAMES",
 }
@@ -66,13 +66,13 @@ def test_routing_is_the_request_pdf():
         "Julio Rodriguez", "Ruben Rodriguez", "Sergio Hidalgo", "Monica Perez", "Christian Mendoza"]
     assert [r[t].sales.name for t in ("TEAM1", "TEAM2", "TEAM3", "TEAM4", "TEAM-DFW")] == [
         "Miguel Millan", "Miguel Millan", "Eduardo Valenzuela", "Eduardo Valenzuela",
-        "Patricio Villarreal"]
+        "Jennifer Alanis"]
     u = "@unilinktransportation.com"
     assert r["TEAM1"].notify_to == (f"miguel{u}", f"jrodriguez{u}", f"janaya{u}")
     assert r["TEAM2"].notify_to == (f"miguel{u}", f"lrodriguez{u}", f"janaya{u}")
     assert r["TEAM3"].notify_to == (f"evalenzuela{u}", f"shidalgo{u}", f"janaya{u}")
     assert r["TEAM4"].notify_to == (f"evalenzuela{u}", f"mperezn{u}", f"janaya{u}")
-    assert r["TEAM-DFW"].notify_to == (f"pvillarreal{u}", f"ctorres{u}", f"christian{u}")
+    assert r["TEAM-DFW"].notify_to == (f"jennifer{u}", f"ctorres{u}", f"christian{u}")
     for t in r.values():
         assert t.notify_cc == (f"emendoza{u}", f"andy{u}", f"iris{u}")
 

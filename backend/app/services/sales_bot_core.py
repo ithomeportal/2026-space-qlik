@@ -38,10 +38,12 @@ from typing import Any
 # ── Roster ───────────────────────────────────────────────────────────────────
 # Rep keys are the agent's (`companies.assigned_rep`, domain/reps.ts). Division
 # from the owner's PDF (page 5, "Action needed" mock): Eduardo + Miguel = CORP,
-# Iris + Patricio = DFW.
+# Iris + Patricio = DFW. Both left in Dec-2026 and stay listed for their history; Jennifer
+# took over the DFW desk (owner, 2026-12-29).
 REPS: tuple[tuple[str, str, str], ...] = (
     ("eduardo", "Eduardo", "CORP"),
     ("iris", "Iris", "DFW"),
+    ("jennifer", "Jennifer", "DFW"),
     ("miguel", "Miguel", "CORP"),
     ("patricio", "Patricio", "DFW"),
 )

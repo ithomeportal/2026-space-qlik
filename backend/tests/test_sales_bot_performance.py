@@ -142,10 +142,11 @@ def test_industry_total_equals_contacted_and_unpursued_follow():
 def test_by_exec_rows_respect_rep_and_division_filters():
     rows = _bucketed([_co(1, rep="iris"), _co(2, rep="miguel"), _co(3, rep="patricio")])
     all_ = core.by_exec(rows, core.Filters())
-    assert [r["salesperson"] for r in all_["rows"]] == ["Eduardo", "Iris", "Miguel", "Patricio"]
+    assert [r["salesperson"] for r in all_["rows"]] == ["Eduardo", "Iris", "Jennifer", "Miguel", "Patricio"]
     assert all_["total"]["contacted"] == 3
     dfw = core.by_exec([r for r in rows if core.matches(r, core.Filters(division="DFW"))], core.Filters(division="DFW"))
-    assert [(r["salesperson"], r["division"], r["contacted"]) for r in dfw["rows"]] == [("Iris", "DFW", 1), ("Patricio", "DFW", 1)]
+    assert [(r["salesperson"], r["division"], r["contacted"]) for r in dfw["rows"]] == [
+        ("Iris", "DFW", 1), ("Jennifer", "DFW", 0), ("Patricio", "DFW", 1)]
     assert dfw["total"]["contacted"] == 2
 
 
