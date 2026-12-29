@@ -207,6 +207,7 @@ const REPORT_MAP: Record<string, ReportIconAssignment> = {
   "Collections Settlement Forecast": { icon: HandCoins,    family: "finance" },
   "Customer Lifespan":              { icon: Hourglass,      family: "sales" },
   "Sales-Bot Performance":          { icon: Bot,            family: "sales" },
+  "Freight Market Intelligence":    { icon: TrendingUp,     family: "executive" },
   "PCA Network":                    { icon: Network,        family: "sales" },
   "Reports Index":                  { icon: Library,        family: "executive" },
   // Title carries an EN DASH (U+2013) — it must stay byte-identical to the

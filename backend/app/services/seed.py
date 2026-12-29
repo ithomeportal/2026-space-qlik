@@ -1068,6 +1068,26 @@ CUSTOM_REPORTS = [
         "roles": ["CEO", "admin", "Sales"],
     },
     {
+        "key": "freight-market",  # -> /reports/freight-market
+        "title": "Freight Market Intelligence",
+        "description": "Interactive version of the Monday freight e-mail — market and UNILINK charts, whether the sources agree, and sliders to test carrier cost, sell rate and volume",
+        "note": (
+            "Request 2026-12-28 (CEO). Source: the weekly snapshot the n8n brief stores in "
+            "automations_db.freight_brief_snapshot, built from the same facts as the e-mail · company "
+            "totals only, no customer or lane rates · sliders are arithmetic, not a forecast · read-only. "
+            "Spec: docs/SPEC-FREIGHT-MARKET.md."
+        ),
+        "category": "Executive",
+        "tags": [
+            "freight market", "market intelligence", "sonar", "spot rate", "contract rate",
+            "tender rejections", "diesel", "bls", "scenario", "what if", "margin", "weekly brief",
+        ],
+        "owner_name": "Diego",
+        # Company margin: only the e-mail's own readers. The role is created by
+        # migrations/2026_12_28_freight_market_readers.sql BEFORE the first deploy.
+        "roles": ["CEO", "admin", "Freight Market Readers"],
+    },
+    {
         "key": "pca-network",  # -> /reports/pca-network
         "title": "PCA Network",
         "description": "PCA plants on a US map by transportation manager and region — filters, facility directory, details, CSV and Excel exports",

@@ -76,6 +76,7 @@ from app.routers import (
     reports_index,
     rfp_performance,
     sales_attrition_to_ops,
+    freight_market,
     sales_bot_performance,
     scoped_access_doors,
     search,
@@ -2535,6 +2536,7 @@ app.include_router(customer_status_email.router, prefix="/api")
 app.include_router(collections_settlement_forecast.router, prefix="/api")
 app.include_router(customer_lifespan.router, prefix="/api")
 app.include_router(sales_bot_performance.router, prefix="/api")
+app.include_router(freight_market.router, prefix="/api")
 app.include_router(pca_network.router, prefix="/api")
 app.include_router(attrition_pipedrive.router, prefix="/api")
 app.include_router(it_tickets.router, prefix="/api")
