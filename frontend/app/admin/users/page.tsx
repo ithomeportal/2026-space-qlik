@@ -114,6 +114,9 @@ export default function AdminUsersPage() {
         const d = json.data
         if (d.error) {
           setLastSync(`Sync failed: ${d.error}`)
+        } else if (d.deactivation_skipped) {
+          setLastSync(`Nobody was deactivated, check Time-Off: ${d.deactivation_skipped}`)
+          await loadUsers(search || undefined)
         } else {
           setLastSync(
             `Synced ${d.synced} users (${d.new_users} new, ${d.deactivated} deactivated)`

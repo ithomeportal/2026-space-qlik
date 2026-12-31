@@ -22,6 +22,38 @@ ADMIN_EMAILS = [
 ]
 
 
+# is_active decides who can sign in, so an empty or partial Time-Off read must not
+# lock everyone out. The largest real clean-up so far was about 20 people of 125.
+MAX_DEACTIVATED_SHARE = 0.25
+
+
+async def _deactivate_leavers(pool, active_emails: set[str]) -> tuple[int, str | None]:
+    """(how many were deactivated, why nobody was — or None)."""
+    emails = list(active_emails)
+    counts = await pool.fetchrow(
+        """
+        SELECT COUNT(*) AS active, COUNT(*) FILTER (WHERE email != ALL($1::text[])) AS leaving
+        FROM users WHERE is_active = TRUE
+        """,
+        emails,
+    )
+    if counts["leaving"] > counts["active"] * MAX_DEACTIVATED_SHARE:
+        reason = (f"Time-Off lists {len(emails)} active people; {counts['leaving']} of "
+                  f"{counts['active']} accounts would be deactivated")
+        logger.error("User sync: nobody deactivated. %s", reason)
+        return 0, reason
+    result = await pool.execute(
+        """
+        UPDATE users SET is_active = FALSE
+        WHERE is_active = TRUE
+          AND email != ALL($1::text[])
+        """,
+        emails,
+    )
+    # asyncpg execute returns "UPDATE N" string
+    return int(result.split()[-1]), None
+
+
 async def sync_users() -> dict:
     """Sync users from time-off DB into analytics hub.
 
@@ -121,22 +153,14 @@ async def sync_users() -> dict:
                     )
 
         # Deactivate users no longer active in time-off system
-        deactivated_result = await pool.execute(
-            """
-            UPDATE users SET is_active = FALSE
-            WHERE is_active = TRUE
-              AND email != ALL($1::text[])
-            """,
-            list(active_emails),
-        )
-        # asyncpg execute returns "UPDATE N" string
-        deactivated = int(deactivated_result.split()[-1])
+        deactivated, skipped = await _deactivate_leavers(pool, active_emails)
 
         summary = {
             "synced": synced,
             "new_users": new_users,
             "deactivated": deactivated,
             "total_active_in_timeoff": len(active_emails),
+            **({"deactivation_skipped": skipped} if skipped else {}),
         }
         logger.info(f"User sync complete: {summary}")
         return summary

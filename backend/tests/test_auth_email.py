@@ -274,3 +274,64 @@ def test_new_code_is_always_eight_digits_including_leading_zeros():
     for _ in range(500):
         c = ae._new_code()
         assert len(c) == 8 and c.isdigit()
+
+
+# --------------------------------------------------------------------------
+# inactive accounts (2026-12-31): is_active is enforced
+# --------------------------------------------------------------------------
+
+_INACTIVE = {
+    "id": "22222222-2222-2222-2222-222222222222", "email": "gone@unilinktransportation.com",
+    "name": "Gone", "department": "Operations", "company": "UNILINK", "is_active": False,
+}
+
+
+@pytest.mark.asyncio
+async def test_issue_sends_an_inactive_account_nothing_and_does_not_say_so(sent):
+    active, gone = _FakeConn(), _FakeConn(user_row=_INACTIVE)
+    ok = await ae.issue_email_code(
+        ae.IssueRequest(email="someone@unilinktransportation.com"), _FakeRequest(active))
+    assert len(sent) == 1
+    res = await ae.issue_email_code(ae.IssueRequest(email="Gone@unilinktransportation.com"),
+                                    _FakeRequest(gone))
+    assert len(sent) == 1, "no code may be mailed to an inactive account"
+    assert not any("INSERT INTO email_codes" in sql for sql, _ in gone.executed)
+    # Same answer as for an active account: the login page is not an account oracle.
+    assert res.keys() == ok.keys() and res["data"].keys() == ok["data"].keys()
+    lookup = next(a for sql, a in gone.executed if "FROM users" in sql)
+    assert lookup == ("gone@unilinktransportation.com",)
+
+
+@pytest.mark.asyncio
+async def test_issue_still_serves_an_address_with_no_account_yet(sent):
+    class _NoUser(_FakeConn):
+        async def fetchrow(self, sql, *args):
+            return None if "FROM users" in sql else await super().fetchrow(sql, *args)
+
+    await ae.issue_email_code(
+        ae.IssueRequest(email="newhire@unilinktransportation.com"), _FakeRequest(_NoUser()))
+    assert len(sent) == 1
+
+
+@pytest.mark.asyncio
+async def test_verify_refuses_an_inactive_account_like_a_wrong_code():
+    conn = _FakeConn(delete_returns={"callback_url": "/"}, user_row=_INACTIVE, roles=("CORP KAM4",))
+    with pytest.raises(ae.HTTPException) as gone:
+        await ae.verify_email_code(
+            ae.VerifyRequest(email="gone@unilinktransportation.com", code="12345678"),
+            _FakeRequest(conn))
+    with pytest.raises(ae.HTTPException) as wrong:
+        await ae.verify_email_code(
+            ae.VerifyRequest(email="someone@unilinktransportation.com", code="12345678"),
+            _FakeRequest(_FakeConn()))
+    assert (gone.value.status_code, gone.value.detail) == (wrong.value.status_code, wrong.value.detail)
+    assert not any("INSERT INTO users" in sql for sql, _ in conn.executed)
+
+
+@pytest.mark.asyncio
+async def test_an_open_session_loses_its_roles_once_the_account_is_inactive():
+    uid = _INACTIVE["id"]
+    gone = await ae.user_context(_FakeRequest(_FakeConn(user_row=_INACTIVE, roles=("Finance",))), uid)
+    assert gone["data"]["roles"] == [] and gone["data"]["is_active"] is False
+    here = await ae.user_context(_FakeRequest(_FakeConn(roles=("Finance",))), uid)
+    assert here["data"]["roles"] == ["Finance"]

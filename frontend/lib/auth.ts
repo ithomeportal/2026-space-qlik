@@ -101,6 +101,9 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       const rolesAt = typeof token.rolesAt === "number" ? token.rolesAt : 0
       if (token.sub && Date.now() - rolesAt > ROLES_TTL_MS) {
         const res = await fetchUserContext(token.sub)
+        // Deactivated (they left): end the session. Only on an explicit false —
+        // a failed or empty answer must never sign anyone out.
+        if (res.ok && res.data?.is_active === false) return null
         if (res.ok && res.data) {
           token.roles = res.data.roles
           token.department = res.data.department

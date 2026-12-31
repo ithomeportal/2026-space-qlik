@@ -36,11 +36,12 @@ changed is where the work happens:
   IP against a 10-minute TTL is at most ~100 guesses per code, i.e. ~1e-6 of the
   1e8 space.
 
-⚠ **`is_active` is returned but NOT enforced.** Today a deactivated user can
-still sign in (the Prisma adapter never checked it either) — they simply hold no
-roles. Enforcing it here would be a silent behaviour change that could lock
-someone out mid-session, so it is surfaced for the caller and left as a
-deliberate follow-up decision.
+**`is_active` is enforced (owner decision, 2026-12-31).** An inactive account is
+mailed no code, cannot redeem one, and an open session ends at the next refresh
+(`/user-context`, 5 min: no roles here, and `lib/auth.ts` drops the session). The caller is never told: the answers match those
+for an active account and a wrong code, so the login page is no account oracle; the
+refusal is only logged. The flag comes from the daily Time-Off sync, which refuses
+to deactivate a large share of the staff at once (`services/sync_users.py`).
 """
 
 from __future__ import annotations
@@ -155,6 +156,14 @@ def _login_email_html(code: str, direct_url: Optional[str]) -> str:
           """
 
 
+def _issued(expires: datetime) -> dict:
+    """The one answer to "send me a code", whether or not one was sent."""
+    return {
+        "success": True,
+        "data": {"sent": True, "expires_at": expires.isoformat()},
+    }
+
+
 @router.post("/email-code/issue")
 async def issue_email_code(
     body: IssueRequest,
@@ -183,6 +192,9 @@ async def issue_email_code(
     pool = _hub_pool(request)
 
     async with pool.acquire() as conn:
+        if await _is_inactive(conn, email):
+            logger.warning("login code not sent: %s is inactive", email)
+            return _issued(expires)
         async with conn.transaction():
             # One live code per address, same as the old deleteMany + create.
             await conn.execute("DELETE FROM email_codes WHERE email = $1", email)
@@ -227,10 +239,13 @@ async def issue_email_code(
         logger.exception("issue_email_code: Resend send failed: %s", e)
         raise HTTPException(status_code=502, detail="Could not send the code") from e
 
-    return {
-        "success": True,
-        "data": {"sent": True, "expires_at": expires.isoformat()},
-    }
+    return _issued(expires)
+
+
+async def _is_inactive(conn, email: str) -> bool:
+    """True only for a known, deactivated account. An address with no row yet is a new user."""
+    row = await conn.fetchrow("SELECT is_active FROM users WHERE email = $1", email)
+    return row is not None and row["is_active"] is False
 
 
 async def _user_payload(conn, user_id) -> dict:
@@ -281,6 +296,9 @@ async def verify_email_code(
             )
             if row is None:
                 raise HTTPException(status_code=401, detail="Invalid or expired code")
+            if await _is_inactive(conn, email):
+                logger.warning("sign-in refused: %s is inactive", email)
+                raise HTTPException(status_code=401, detail="Invalid or expired code")
 
             # Same semantics the Prisma adapter had: first sign-in creates the
             # row, later ones just stamp it verified. The daily user sync owns
@@ -318,7 +336,6 @@ async def verify_email_code(
                 "name": user["name"],
                 "department": user["department"],
                 "company": user["company"],
-                # Surfaced, not enforced — see the module docstring.
                 "is_active": user["is_active"],
                 **extra,
             },
@@ -352,7 +369,7 @@ async def user_context(
         )
         if user is None:
             raise HTTPException(status_code=404, detail="User not found")
-        extra = await _user_payload(conn, user["id"])
+        extra = await _user_payload(conn, user["id"]) if user["is_active"] is not False else {"roles": []}
 
     return {
         "success": True,

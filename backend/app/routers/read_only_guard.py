@@ -12,7 +12,8 @@ A constant, not an env var: an unset var would silently allow writes.
 `X-Proxy-Secret` proves the proxy built it from a validated session. A request without
 that proof is passed on untouched, because the handler answers 401 by itself.
 
-⚠ `is_active` is not enforced at login, so it is no substitute for this guard.
+⚠ `is_active` (enforced at login since 2026-12-31) is all or nothing: it cannot make
+an account read-only, so it is no substitute for this guard.
 """
 
 from __future__ import annotations
