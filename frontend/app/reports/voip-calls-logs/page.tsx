@@ -41,6 +41,7 @@ import {
   useVoipTopUsers,
   useVoipTrend,
   type VoipDirection,
+  type VoipDivision,
   type VoipFilters,
   type VoipRange,
 } from "@/lib/voip-calls-api"
@@ -68,6 +69,17 @@ const DIR_OPTIONS: { key: VoipDirection; label: string; color: string }[] = [
   { key: "INTRA_PBX", label: "Intra PBX", color: "#7C3AED" },
 ]
 
+const DIVISION_OPTIONS: { key: VoipDivision; label: string; title: string }[] = [
+  { key: "ALL", label: "All", title: "Every call" },
+  { key: "CORP", label: "CORP", title: 'Time-off department "Operations"' },
+  { key: "DFW", label: "DFW", title: 'Time-off department "Operations (DFW)"' },
+  {
+    key: "OTHER",
+    label: "Other",
+    title: "Other departments, people not in Time-off, outside callers and calls without a user",
+  },
+]
+
 const PIE_COLORS: Record<string, string> = {
   INBOUND: "#16A34A",
   OUTBOUND: "#2563EB",
@@ -91,6 +103,7 @@ export default function VoipCallsLogsPage() {
 function VoipCallsLogsContent() {
   const [range, setRange] = useState<VoipRange>("wtd")
   const [direction, setDirection] = useState<VoipDirection>("ALL")
+  const [division, setDivision] = useState<VoipDivision>("ALL")
   const [search, setSearch] = useState<string>("")
   const [searchInput, setSearchInput] = useState<string>("")
   const [startDate, setStartDate] = useState<string>("")
@@ -102,11 +115,12 @@ function VoipCallsLogsContent() {
     () => ({
       range,
       direction,
+      division,
       q: search || undefined,
       startDate: range === "custom" ? startDate || undefined : undefined,
       endDate: range === "custom" ? endDate || undefined : undefined,
     }),
-    [range, direction, search, startDate, endDate],
+    [range, direction, division, search, startDate, endDate],
   )
 
   const summaryQ = useVoipSummary(filters)
@@ -138,6 +152,7 @@ function VoipCallsLogsContent() {
   function clearFilters() {
     setRange("wtd")
     setDirection("ALL")
+    setDivision("ALL")
     setSearch("")
     setSearchInput("")
     setStartDate("")
@@ -172,6 +187,7 @@ function VoipCallsLogsContent() {
         <div className="ml-auto text-xs text-[#6B7280]">
           {windowLabel}
           {direction !== "ALL" ? ` · ${direction}` : ""}
+          {division !== "ALL" ? ` · ${division}` : ""}
           {search ? ` · "${search}"` : ""}
         </div>
       </div>
@@ -253,6 +269,32 @@ function VoipCallsLogsContent() {
             </div>
           </div>
 
+          {/* Division pills */}
+          <div className="flex items-center gap-2">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-[#6B7280]">
+              Division
+            </span>
+            <div className="inline-flex rounded-md border border-[#E5E7EB] bg-white p-0.5">
+              {DIVISION_OPTIONS.map((o) => (
+                <button
+                  key={o.key}
+                  title={o.title}
+                  onClick={() => {
+                    setDivision(o.key)
+                    setPage(1)
+                  }}
+                  className={
+                    division === o.key
+                      ? "rounded px-2.5 py-1 text-xs font-semibold bg-[#1B3A5C] text-white"
+                      : "rounded px-2.5 py-1 text-xs text-[#374151] hover:bg-[#F3F4F6]"
+                  }
+                >
+                  {o.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           {/* Free-text search */}
           <div className="flex items-center gap-1 rounded-md border border-[#E5E7EB] bg-white px-2 py-1">
             <Search className="h-3.5 w-3.5 text-[#9CA3AF]" />
@@ -291,7 +333,7 @@ function VoipCallsLogsContent() {
             </button>
           </div>
 
-          {(range !== "wtd" || direction !== "ALL" || search) && (
+          {(range !== "wtd" || direction !== "ALL" || division !== "ALL" || search) && (
             <button
               onClick={clearFilters}
               className="ml-auto rounded-md border border-[#E5E7EB] bg-white px-2 py-1 text-xs text-[#6B7280] hover:bg-[#F3F4F6]"

@@ -48,11 +48,15 @@ export type VoipRange =
 
 export type VoipDirection = "ALL" | "INBOUND" | "OUTBOUND" | "INTRA_PBX"
 
+/** From the Time-off department; OTHER = everyone who is neither CORP nor DFW. */
+export type VoipDivision = "ALL" | "CORP" | "DFW" | "OTHER"
+
 export interface VoipFilters {
   range: VoipRange
   startDate?: string // YYYY-MM-DD (only used when range === 'custom')
   endDate?: string
   direction: VoipDirection
+  division: VoipDivision
   q?: string
 }
 
@@ -62,6 +66,7 @@ function voipQs(f: VoipFilters, extra?: Record<string, string>): string {
   if (f.range === "custom" && f.startDate) q.set("start_date", f.startDate)
   if (f.range === "custom" && f.endDate) q.set("end_date", f.endDate)
   if (f.direction && f.direction !== "ALL") q.set("direction", f.direction)
+  if (f.division !== "ALL") q.set("division", f.division)
   if (f.q && f.q.trim()) q.set("q", f.q.trim())
   if (extra) for (const [k, v] of Object.entries(extra)) q.set(k, v)
   const s = q.toString()

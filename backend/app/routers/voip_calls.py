@@ -12,7 +12,8 @@ page hides reports the user has no role for, but seed.py grants this
 report to every TagRole, so it reaches everyone.
 
 Bruno's PDF visuals (preserved verbatim):
-  * Filter Panel (date / call_direction / calling_party text search)
+  * Filter Panel (date / call_direction / calling_party text search);
+    Division (CORP / DFW / OTHER, from Time-off) added 2026-12-31
   * Detail table: Type, Start, Identif, Call Details, End, Call ID,
     Call Duration (Min) = (end - start) * 24 * 60
   * Pie: Count by call_direction
@@ -45,7 +46,8 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from app.clock import cst_today
-from app.routers.deps import get_datalake_gold_pool, require_user
+from app.routers.deps import get_datalake_gold_pool, get_timeoff_pool, require_user
+from app.voip_division import DIVISIONS, DivisionScope, DivisionUnavailable, division_scope
 
 router = APIRouter(tags=["voip-calls"], prefix="/custom/voip-calls")
 
@@ -130,10 +132,33 @@ def _direction_filter(direction: Optional[str]) -> Optional[str]:
     return d
 
 
+async def _division_filter(request: Request, division: Optional[str]) -> Optional[DivisionScope]:
+    """Resolve ``division`` to the usernames it covers; None if 'all'.
+
+    ⚠ 503 when Time-off cannot be read: ignoring the filter would show the whole
+    company's calls under a DFW label.
+    """
+    d = (division or "").strip().upper()
+    if d in {"", "ALL"}:
+        return None
+    if d not in DIVISIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid division '{division}'. Allowed: {','.join(DIVISIONS)}.",
+        )
+    try:
+        return await division_scope(
+            d, get_datalake_gold_pool(request), get_timeoff_pool(request), HISTORY_FLOOR
+        )
+    except DivisionUnavailable as exc:
+        raise HTTPException(status_code=503, detail="Division data is not available") from exc
+
+
 def _scope_where(
     s: date,
     e: date,
     direction: Optional[str],
+    division: Optional[DivisionScope],
     search: Optional[str],
     params: list,
 ) -> str:
@@ -157,6 +182,15 @@ def _scope_where(
         params.append(direction)
         parts.append(f"call_direction = ${len(params)}")
 
+    if division:
+        params.append(division.usernames)
+        p = len(params)
+        parts.append(
+            f"(username IS NULL OR username <> ALL(${p}::text[]))"
+            if division.exclude
+            else f"username = ANY(${p}::text[])"
+        )
+
     if search:
         # Free-text search across the four "who/where" columns. Phone
         # numbers and extensions are short enough that ILIKE on a few-day
@@ -174,7 +208,7 @@ def _scope_where(
 
 # ---------------------------------------------------------------------------
 # In-process cache for the daily trend (multi-user dashboards share it).
-# Key includes window+direction+search so cross-filter switches still hit
+# Key includes window+direction+division+search so cross-filter switches still hit
 # fresh data; TTL kept tight (60s) since the source updates every minute.
 # ---------------------------------------------------------------------------
 
@@ -223,6 +257,7 @@ async def summary(
     start_date: Optional[date] = Query(None),
     end_date: Optional[date] = Query(None),
     direction: Optional[str] = Query(None),
+    division: Optional[str] = Query(None),
     q: Optional[str] = Query(None, alias="q"),
     _user: dict = Depends(require_user),
 ):
@@ -232,9 +267,10 @@ async def summary(
     pool = get_datalake_gold_pool(request)
     s, e = _common_window_params(range, start_date, end_date)
     d = _direction_filter(direction)
+    div = await _division_filter(request, division)
 
     params: list = []
-    where = _scope_where(s, e, d, q, params)
+    where = _scope_where(s, e, d, div, q, params)
 
     sql = f"""
     SELECT
@@ -284,6 +320,7 @@ async def by_direction(
     start_date: Optional[date] = Query(None),
     end_date: Optional[date] = Query(None),
     direction: Optional[str] = Query(None),
+    division: Optional[str] = Query(None),
     q: Optional[str] = Query(None, alias="q"),
     _user: dict = Depends(require_user),
 ):
@@ -291,9 +328,10 @@ async def by_direction(
     pool = get_datalake_gold_pool(request)
     s, e = _common_window_params(range, start_date, end_date)
     d = _direction_filter(direction)
+    div = await _division_filter(request, division)
 
     params: list = []
-    where = _scope_where(s, e, d, q, params)
+    where = _scope_where(s, e, d, div, q, params)
 
     sql = f"""
     SELECT call_direction, COUNT(*) AS count
@@ -320,18 +358,20 @@ async def trend_daily(
     start_date: Optional[date] = Query(None),
     end_date: Optional[date] = Query(None),
     direction: Optional[str] = Query(None),
+    division: Optional[str] = Query(None),
     q: Optional[str] = Query(None, alias="q"),
     _user: dict = Depends(require_user),
 ):
     """Combo bar+line: per-day count and avg duration (minutes).
 
-    Cached in-process for 60s keyed on (window, direction, search).
+    Cached in-process for 60s keyed on (window, direction, division, search).
     """
     pool = get_datalake_gold_pool(request)
     s, e = _common_window_params(range, start_date, end_date)
     d = _direction_filter(direction)
+    div = await _division_filter(request, division)
 
-    cache_key = ("trend", s, e, d or "_", (q or "").lower())
+    cache_key = ("trend", s, e, d or "_", div.division if div else "_", (q or "").lower())
     cached = _cache_get(cache_key)
     if cached is not None:
         return {
@@ -344,7 +384,7 @@ async def trend_daily(
         }
 
     params: list = []
-    where = _scope_where(s, e, d, q, params)
+    where = _scope_where(s, e, d, div, q, params)
 
     sql = f"""
     SELECT
@@ -384,6 +424,7 @@ async def by_hour(
     start_date: Optional[date] = Query(None),
     end_date: Optional[date] = Query(None),
     direction: Optional[str] = Query(None),
+    division: Optional[str] = Query(None),
     q: Optional[str] = Query(None, alias="q"),
     _user: dict = Depends(require_user),
 ):
@@ -396,9 +437,10 @@ async def by_hour(
     pool = get_datalake_gold_pool(request)
     s, e = _common_window_params(range, start_date, end_date)
     d = _direction_filter(direction)
+    div = await _division_filter(request, division)
 
     params: list = []
-    where = _scope_where(s, e, d, q, params)
+    where = _scope_where(s, e, d, div, q, params)
 
     sql = f"""
     SELECT EXTRACT(HOUR FROM start)::int AS hour,
@@ -432,6 +474,7 @@ async def heatmap(
     start_date: Optional[date] = Query(None),
     end_date: Optional[date] = Query(None),
     direction: Optional[str] = Query(None),
+    division: Optional[str] = Query(None),
     q: Optional[str] = Query(None, alias="q"),
     _user: dict = Depends(require_user),
 ):
@@ -444,9 +487,10 @@ async def heatmap(
     pool = get_datalake_gold_pool(request)
     s, e = _common_window_params(range, start_date, end_date)
     d = _direction_filter(direction)
+    div = await _division_filter(request, division)
 
     params: list = []
-    where = _scope_where(s, e, d, q, params)
+    where = _scope_where(s, e, d, div, q, params)
 
     sql = f"""
     SELECT
@@ -479,6 +523,7 @@ async def top_users(
     start_date: Optional[date] = Query(None),
     end_date: Optional[date] = Query(None),
     direction: Optional[str] = Query(None),
+    division: Optional[str] = Query(None),
     q: Optional[str] = Query(None, alias="q"),
     limit: int = Query(20, ge=1, le=100),
     _user: dict = Depends(require_user),
@@ -490,9 +535,10 @@ async def top_users(
     pool = get_datalake_gold_pool(request)
     s, e = _common_window_params(range, start_date, end_date)
     d = _direction_filter(direction)
+    div = await _division_filter(request, division)
 
     params: list = []
-    where = _scope_where(s, e, d, q, params)
+    where = _scope_where(s, e, d, div, q, params)
 
     sql = f"""
     WITH agg AS (
@@ -536,6 +582,7 @@ async def detail(
     start_date: Optional[date] = Query(None),
     end_date: Optional[date] = Query(None),
     direction: Optional[str] = Query(None),
+    division: Optional[str] = Query(None),
     q: Optional[str] = Query(None, alias="q"),
     page: int = Query(1, ge=1),
     limit: int = Query(200, ge=1, le=500),
@@ -554,9 +601,10 @@ async def detail(
     pool = get_datalake_gold_pool(request)
     s, e = _common_window_params(range, start_date, end_date)
     d = _direction_filter(direction)
+    div = await _division_filter(request, division)
 
     params: list = []
-    where = _scope_where(s, e, d, q, params)
+    where = _scope_where(s, e, d, div, q, params)
 
     order_sql = {
         "start_desc":    "start DESC",
