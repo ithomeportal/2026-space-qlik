@@ -154,6 +154,9 @@ async def _division_filter(request: Request, division: Optional[str]) -> Optiona
         raise HTTPException(status_code=503, detail="Division data is not available") from exc
 
 
+_IS_UTC = "start_time = (start - INTERVAL '6 hours')::time"
+
+
 def _local_clock(column: str) -> str:
     """``column`` (start / "end") as Chicago wall-clock time.
 
@@ -163,7 +166,7 @@ def _local_clock(column: str) -> str:
     behind it on UTC rows, summer included (all 1.12M rows checked 2026-12-31).
     """
     return (
-        "(CASE WHEN start_time = (start - INTERVAL '6 hours')::time "
+        f"(CASE WHEN {_IS_UTC} "
         f"THEN ({column} AT TIME ZONE 'UTC') AT TIME ZONE 'America/Chicago' "
         f"ELSE {column} END)"
     )
@@ -171,6 +174,17 @@ def _local_clock(column: str) -> str:
 
 START_LOCAL = _local_clock("start")
 END_LOCAL = _local_clock('"end"')
+
+# Both loaders wrote these days, so 27,669 calls are stored twice: same id and
+# identical fields, one row per clock (checked 2026-12-31; no other month has
+# any). Skip the UTC copy when its Chicago twin exists; the PK is (id, start).
+DOUBLE_LOAD_DAYS = (date(2025, 7, 2), date(2025, 7, 16))
+NOT_SECOND_COPY = (
+    f"NOT ({_IS_UTC} AND EXISTS ("
+    "SELECT 1 FROM public.vonage_gld_by_user twin "
+    "WHERE twin.id = vonage_gld_by_user.id AND twin.start = "
+    "(vonage_gld_by_user.start AT TIME ZONE 'UTC') AT TIME ZONE 'America/Chicago'))"
+)
 
 
 def _scope_where(
@@ -199,6 +213,9 @@ def _scope_where(
         f"{START_LOCAL} >= ${p_start}::timestamp",
         f"{START_LOCAL} < ${p_end}::timestamp",
     ]
+
+    if s <= DOUBLE_LOAD_DAYS[1] and e >= DOUBLE_LOAD_DAYS[0]:
+        parts.append(NOT_SECOND_COPY)
 
     if direction:
         params.append(direction)
