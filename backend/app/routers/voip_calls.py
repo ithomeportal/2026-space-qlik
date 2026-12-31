@@ -154,6 +154,25 @@ async def _division_filter(request: Request, division: Optional[str]) -> Optiona
         raise HTTPException(status_code=503, detail="Division data is not available") from exc
 
 
+def _local_clock(column: str) -> str:
+    """``column`` (start / "end") as Chicago wall-clock time.
+
+    ⚠ The table holds TWO clocks: Chicago until July 2025, UTC since, and both
+    during 2-16 July 2025, so no cutoff date works. ``start_time`` tells them
+    apart per row: it equals ``start`` on Chicago rows and is always exactly 6 h
+    behind it on UTC rows, summer included (all 1.12M rows checked 2026-12-31).
+    """
+    return (
+        "(CASE WHEN start_time = (start - INTERVAL '6 hours')::time "
+        f"THEN ({column} AT TIME ZONE 'UTC') AT TIME ZONE 'America/Chicago' "
+        f"ELSE {column} END)"
+    )
+
+
+START_LOCAL = _local_clock("start")
+END_LOCAL = _local_clock('"end"')
+
+
 def _scope_where(
     s: date,
     e: date,
@@ -166,7 +185,8 @@ def _scope_where(
 
     ``end`` is treated as inclusive on the day boundary by adding +1d and
     using ``< $end+1d`` -- avoids dropping the last day's tail entries.
-    Always seeds the date range first so the index can drive the scan.
+    The day is the CHICAGO day; the raw ``start`` range (6 h wider, as UTC runs
+    ahead) comes first so the index can drive the scan.
     """
     params.append(s)
     p_start = len(params)
@@ -174,8 +194,10 @@ def _scope_where(
     p_end = len(params)
 
     parts = [
-        f"start >= ${p_start}",
-        f"start <  ${p_end}",
+        f"start >= ${p_start}::timestamp",
+        f"start < ${p_end}::timestamp + INTERVAL '6 hours'",
+        f"{START_LOCAL} >= ${p_start}::timestamp",
+        f"{START_LOCAL} < ${p_end}::timestamp",
     ]
 
     if direction:
@@ -388,7 +410,7 @@ async def trend_daily(
 
     sql = f"""
     SELECT
-      start::date                                          AS day,
+      {START_LOCAL}::date                                  AS day,
       COUNT(*)                                             AS count,
       AVG(EXTRACT(EPOCH FROM ("end" - start)) / 60.0)::float AS avg_duration_min
     FROM public.vonage_gld_by_user
@@ -443,7 +465,7 @@ async def by_hour(
     where = _scope_where(s, e, d, div, q, params)
 
     sql = f"""
-    SELECT EXTRACT(HOUR FROM start)::int AS hour,
+    SELECT EXTRACT(HOUR FROM {START_LOCAL})::int AS hour,
            COUNT(*)                       AS count
     FROM public.vonage_gld_by_user
     WHERE {where}
@@ -494,8 +516,8 @@ async def heatmap(
 
     sql = f"""
     SELECT
-      (EXTRACT(ISODOW FROM start)::int - 1) AS dow,
-      EXTRACT(HOUR FROM start)::int          AS hour,
+      (EXTRACT(ISODOW FROM {START_LOCAL})::int - 1) AS dow,
+      EXTRACT(HOUR FROM {START_LOCAL})::int  AS hour,
       COUNT(*)                               AS count
     FROM public.vonage_gld_by_user
     WHERE {where}
@@ -607,11 +629,11 @@ async def detail(
     where = _scope_where(s, e, d, div, q, params)
 
     order_sql = {
-        "start_desc":    "start DESC",
-        "start_asc":     "start ASC",
+        "start_desc":    "start_local DESC",
+        "start_asc":     "start_local ASC",
         "duration_desc": '("end" - start) DESC',
         "duration_asc":  '("end" - start) ASC',
-        "user_asc":      "username ASC NULLS LAST, start DESC",
+        "user_asc":      "username ASC NULLS LAST, start_local DESC",
     }[sort]
 
     offset = (page - 1) * limit
@@ -624,8 +646,8 @@ async def detail(
       call_direction        AS type,
       calling_party_identif AS identif,
       call_details,
-      start,
-      "end"                 AS end_ts,
+      {START_LOCAL} AS start_local,
+      {END_LOCAL} AS end_local,
       EXTRACT(EPOCH FROM ("end" - start)) / 60.0 AS duration_min,
       username
     FROM public.vonage_gld_by_user
@@ -648,8 +670,8 @@ async def detail(
             "type":         r["type"],
             "identif":      r["identif"],
             "call_details": r["call_details"],
-            "start":        r["start"].isoformat() if r["start"] else None,
-            "end":          r["end_ts"].isoformat() if r["end_ts"] else None,
+            "start":        r["start_local"].isoformat() if r["start_local"] else None,
+            "end":          r["end_local"].isoformat() if r["end_local"] else None,
             "duration_min": float(r["duration_min"]) if r["duration_min"] is not None else None,
             "username":     r["username"],
         }
