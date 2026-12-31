@@ -52,34 +52,47 @@ class TeamRouting:
     sales: Person
     notify_to: tuple[str, ...]
     notify_cc: tuple[str, ...] = CC_ALWAYS
+    # Who holds the deal in Pipedrive from day 29, when the KAM has no login there.
+    deal_owner: Person | None = None
+
+    @property
+    def owner(self) -> Person:
+        return self.deal_owner or self.kam
+
+    @property
+    def logins(self) -> frozenset[str]:
+        """The Pipedrive logins this team cannot work without."""
+        return frozenset({self.owner.email, self.sales.email})
 
 
 JULIO = Person("Julio Rodriguez", "jrodriguez@unilinktransportation.com")
 RUBEN = Person("Ruben Rodriguez", "lrodriguez@unilinktransportation.com")
 SERGIO = Person("Sergio Hidalgo", "shidalgo@unilinktransportation.com")
-MONICA = Person("Monica Perez", "mperezn@unilinktransportation.com")
 CHRISTIAN = Person("Christian Mendoza", "christian@unilinktransportation.com")
 MIGUEL = Person("Miguel Millan", "miguel@unilinktransportation.com")
 EDUARDO = Person("Eduardo Valenzuela", "evalenzuela@unilinktransportation.com")
 JENNIFER = Person("Jennifer Alanis", "jennifer@unilinktransportation.com")
-JANAYA = "janaya@unilinktransportation.com"
+JAIME = Person("Jaime Anaya", "janaya@unilinktransportation.com")  # "JAMES" in Pipedrive
 
 ROUTING: dict[str, TeamRouting] = {
     r.team: r
     for r in (
-        TeamRouting("TEAM1", JULIO, MIGUEL, (MIGUEL.email, JULIO.email, JANAYA)),
-        TeamRouting("TEAM2", RUBEN, MIGUEL, (MIGUEL.email, RUBEN.email, JANAYA)),
-        TeamRouting("TEAM3", SERGIO, EDUARDO, (EDUARDO.email, SERGIO.email, JANAYA)),
-        TeamRouting("TEAM4", MONICA, EDUARDO, (EDUARDO.email, MONICA.email, JANAYA)),
+        TeamRouting("TEAM1", JULIO, MIGUEL, (MIGUEL.email, JULIO.email, JAIME.email)),
+        TeamRouting("TEAM2", RUBEN, MIGUEL, (MIGUEL.email, RUBEN.email, JAIME.email)),
+        TeamRouting("TEAM3", SERGIO, EDUARDO, (EDUARDO.email, SERGIO.email, JAIME.email)),
+        # Interim: Monica Perez left 2026-12-30; Jaime covers until a KAM is hired (owner, 2026-12-31).
+        TeamRouting("TEAM4", JAIME, EDUARDO, (EDUARDO.email, JAIME.email)),
         TeamRouting(
             # Sales was Patricio Villarreal until 2026-12-28; Jennifer took over (owner, 2026-12-29).
             "TEAM-DFW", CHRISTIAN, JENNIFER,
             (JENNIFER.email, "ctorres@unilinktransportation.com", CHRISTIAN.email),
+            # Christian answers for DFW but has no Pipedrive account, by choice (owner, 2026-12-31).
+            deal_owner=JENNIFER,
         ),
     )
 }
 
-# Every login the job must resolve before it touches anything.
+# Every login the job resolves. An inactive one blocks the teams that use it, not the run.
 REQUIRED_USER_EMAILS: tuple[str, ...] = tuple(sorted(
-    {r.kam.email for r in ROUTING.values()} | {r.sales.email for r in ROUTING.values()}
+    frozenset().union(*(r.logins for r in ROUTING.values()))
 ))

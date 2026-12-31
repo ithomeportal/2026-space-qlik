@@ -7,7 +7,8 @@ Same conventions as ``/BOT/seamless-pipedrive`` (``src/pipedrive/client.ts``):
 * Pipeline, stage, users and custom-field keys are resolved BY NAME (users by
   login e-mail) at the start of a run and FAIL CLOSED. Field keys are 40-char
   hashes that differ per account; a wrong one is a write that succeeds and
-  silently drops the value.
+  silently drops the value. The exception is a single inactive user: it is
+  returned in ``Placement.missing_users`` and the runner blocks only its teams.
 * Stage and pipeline are sent explicitly — a pipeline default is a UI setting
   somebody can change.
 """
@@ -57,6 +58,7 @@ class Placement:
     deal_reactivation_option: int
     deal_mcleod_key: str
     org_mcleod_key: str
+    missing_users: tuple[str, ...] = ()   # routed logins that are not active
 
 
 @dataclass(frozen=True)
@@ -186,8 +188,8 @@ class PipedriveClient:
             (u.get("email") or "").lower(): u for u in users if u.get("active_flag")
         }
         missing = [e for e in cfg.REQUIRED_USER_EMAILS if e not in by_email]
-        if missing:
-            raise PipedriveConfigError(f"Pipedrive users not active: {', '.join(missing)}")
+        if len(missing) == len(cfg.REQUIRED_USER_EMAILS):
+            raise PipedriveConfigError("Pipedrive: no routed user is active")
 
         deal_fields = await self._request("GET", "v1", "dealFields", {"limit": 500}) or []
         react = _one(deal_fields, "name", cfg.DEAL_FIELD_REACTIVATION, "deal field")
@@ -206,6 +208,7 @@ class PipedriveClient:
             deal_reactivation_option=int(option["id"]),
             deal_mcleod_key=deal_mcleod["key"],
             org_mcleod_key=org_mcleod["key"],
+            missing_users=tuple(missing),
         )
 
     async def read_reactivation_owners(self) -> tuple[list[dict], dict[int, str], dict[int, str]]:

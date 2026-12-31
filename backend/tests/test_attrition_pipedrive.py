@@ -15,6 +15,7 @@ Layers:
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import os
 import re
 import types
@@ -40,8 +41,8 @@ NAMES = {
     USERS[cfg.JULIO.email]: "Julio Rodriguez", USERS[cfg.RUBEN.email]: "Ruben Rodriguez",
     USERS[cfg.MIGUEL.email]: "Miguel Millan", USERS[cfg.EDUARDO.email]: "Eduardo Valenzuela",
     USERS[cfg.JENNIFER.email]: "Jennifer Alanis", USERS[cfg.SERGIO.email]: "Sergio",
-    USERS[cfg.MONICA.email]: "Monica Perez", USERS[cfg.CHRISTIAN.email]: "Christian Mendoza",
-    999: "JAMES",
+    USERS[cfg.JAIME.email]: "JAMES",  # Jaime Anaya's display name in Pipedrive
+    999: "Daniela Nava",
 }
 PLACEMENT = Placement(
     pipeline_id=5, stage_id=24, users=USERS, user_names=NAMES,
@@ -63,7 +64,7 @@ def test_routing_is_the_request_pdf():
     r = cfg.ROUTING
     assert set(r) == {"TEAM1", "TEAM2", "TEAM3", "TEAM4", "TEAM-DFW"}  # no TEAM5
     assert [r[t].kam.name for t in ("TEAM1", "TEAM2", "TEAM3", "TEAM4", "TEAM-DFW")] == [
-        "Julio Rodriguez", "Ruben Rodriguez", "Sergio Hidalgo", "Monica Perez", "Christian Mendoza"]
+        "Julio Rodriguez", "Ruben Rodriguez", "Sergio Hidalgo", "Jaime Anaya", "Christian Mendoza"]
     assert [r[t].sales.name for t in ("TEAM1", "TEAM2", "TEAM3", "TEAM4", "TEAM-DFW")] == [
         "Miguel Millan", "Miguel Millan", "Eduardo Valenzuela", "Eduardo Valenzuela",
         "Jennifer Alanis"]
@@ -71,7 +72,7 @@ def test_routing_is_the_request_pdf():
     assert r["TEAM1"].notify_to == (f"miguel{u}", f"jrodriguez{u}", f"janaya{u}")
     assert r["TEAM2"].notify_to == (f"miguel{u}", f"lrodriguez{u}", f"janaya{u}")
     assert r["TEAM3"].notify_to == (f"evalenzuela{u}", f"shidalgo{u}", f"janaya{u}")
-    assert r["TEAM4"].notify_to == (f"evalenzuela{u}", f"mperezn{u}", f"janaya{u}")
+    assert r["TEAM4"].notify_to == (f"evalenzuela{u}", f"janaya{u}")
     assert r["TEAM-DFW"].notify_to == (f"jennifer{u}", f"ctorres{u}", f"christian{u}")
     for t in r.values():
         assert t.notify_cc == (f"emendoza{u}", f"andy{u}")
@@ -82,7 +83,25 @@ def test_every_recipient_is_a_company_domain():
 
     for t in cfg.ROUTING.values():
         allowed, blocked = partition_recipients(list(t.notify_to) + list(t.notify_cc))
-        assert not blocked and len(allowed) == 5
+        assert not blocked and len(allowed) == len(t.notify_to) + 2
+        assert len(set(allowed)) == len(allowed)  # nobody is listed twice
+
+
+def test_christian_answers_for_dfw_without_a_pipedrive_login():
+    """Owner 2026-12-31: no Pipedrive account for Christian, still responsible for DFW."""
+    dfw = cfg.ROUTING["TEAM-DFW"]
+    assert dfw.kam is cfg.CHRISTIAN and cfg.CHRISTIAN.email in dfw.notify_to
+    assert dfw.owner is cfg.JENNIFER
+    assert cfg.CHRISTIAN.email not in cfg.REQUIRED_USER_EMAILS
+    for team in ("TEAM1", "TEAM2", "TEAM3", "TEAM4"):
+        assert cfg.ROUTING[team].owner is cfg.ROUTING[team].kam
+
+
+def test_people_who_left_are_nowhere_in_the_routing():
+    everyone = {e for t in cfg.ROUTING.values()
+                for e in (*t.notify_to, *t.notify_cc, t.kam.email, t.owner.email, t.sales.email)}
+    for gone in ("mperezn@", "pvillarreal@", "iris@"):
+        assert not any(e.startswith(gone) for e in everyone)
 
 
 # ---------------------------------------------------------------------------
@@ -199,12 +218,29 @@ def test_resolve_fails_closed_on_a_renamed_stage():
         asyncio.run(client.resolve())
 
 
-def test_resolve_fails_closed_on_an_inactive_user():
+def test_resolve_reports_an_inactive_user_and_never_resolves_it():
     routes = _resolve_routes()
     routes[("GET", "v1/users")] = [u for u in routes[("GET", "v1/users")]
                                    if u["email"] != cfg.MIGUEL.email]
     client = pipedrive.PipedriveClient("acme", "t", _pd_app(routes, []))
-    with pytest.raises(pipedrive.PipedriveConfigError, match="miguel@"):
+    p = asyncio.run(client.resolve())
+    assert p.missing_users == (cfg.MIGUEL.email,) and cfg.MIGUEL.email not in p.users
+
+
+def test_resolve_treats_a_deactivated_login_as_missing():
+    routes = _resolve_routes()
+    routes[("GET", "v1/users")] = [{**u, "active_flag": u["email"] != cfg.JENNIFER.email}
+                                   for u in routes[("GET", "v1/users")]]
+    client = pipedrive.PipedriveClient("acme", "t", _pd_app(routes, []))
+    assert asyncio.run(client.resolve()).missing_users == (cfg.JENNIFER.email,)
+
+
+def test_resolve_fails_closed_when_no_routed_user_is_active():
+    """An empty user list is a broken read, not five teams leaving on one day."""
+    routes = _resolve_routes()
+    routes[("GET", "v1/users")] = []
+    client = pipedrive.PipedriveClient("acme", "t", _pd_app(routes, []))
+    with pytest.raises(pipedrive.PipedriveConfigError, match="no routed"):
         asyncio.run(client.resolve())
 
 
@@ -277,6 +313,10 @@ class _Hub:
                               "action": a[3], "status": "running", "deal_id": None,
                               "deal_title": None}
             return a[3]
+        if sql == runner.NOTICE_DUE_SQL:
+            rows = [r for r in self.rows.values() if (r["team"], r.get("deal_id")) == a]
+            return (any(r["action"] == "create" and r["status"] in ("created", "mail_failed") for r in rows)
+                    and not any(r["action"] == "reassign" and r["status"] == "reassigned" for r in rows))
         raise AssertionError(sql)
 
     async def fetchrow(self, sql, *a):
@@ -309,6 +349,8 @@ class _Hub:
             row["deal_id"] = a[6]
         if a[7] is not None:
             row["deal_title"] = a[7]
+        if a[9] is not None:
+            row["owner_to"] = a[9]
 
 
 class _Gold:
@@ -334,11 +376,12 @@ class _FakePd:
         self.fail_on = set(fail_on)
         self.write_error = write_error  # {"deal"|"owner": PipedriveError} raised AFTER/BEFORE the write
         self.searches = 0
+        self.placement = PLACEMENT
         self.matches: dict = {}  # customer → OrgMatch override (similar / ambiguous)
         self._next = 1000
 
     async def resolve(self):
-        return PLACEMENT
+        return self.placement
 
     async def aclose(self):
         pass
@@ -413,22 +456,22 @@ def _run(hub, gold, live=True, record=True, now=NOW):
     return asyncio.run(runner.run_daily(_app(hub, gold), live=live, record=record, now=now))
 
 
-def test_create_makes_org_and_deal_owned_by_the_kam_once(env):
+def test_create_makes_org_and_deal_owned_by_the_deal_owner_once(env):
     hub, gold = _Hub(), _Gold([_cand(team="TEAM-DFW", customer="AZTECA MILLING RACKS", ids=("AZTEMIRA",))])
     res = _run(hub, gold)
     assert [o.status for o in res.outcomes] == ["created"]
-    kam = USERS[cfg.CHRISTIAN.email]
-    assert env.pd.writes == [("org", "AZTECA MILLING RACKS", kam, "AZTEMIRA"),
-                             ("deal", "AZTECA MILLING RACKS", kam, 1001, "AZTEMIRA")]
+    owner = USERS[cfg.JENNIFER.email]
+    assert env.pd.writes == [("org", "AZTECA MILLING RACKS", owner, "AZTEMIRA"),
+                             ("deal", "AZTECA MILLING RACKS", owner, 1001, "AZTEMIRA")]
     again = _run(hub, gold)
     assert [o.status for o in again.outcomes] == ["done_before"] and len(env.pd.writes) == 2
     assert [r["status"] for r in hub.runs] == ["ok", "ok"]
-    # The 30-day notice left exactly once, to the team's list, naming the KAM.
+    # The 30-day notice left exactly once, to the team's list, asking the person who holds the deal.
     (m,) = env.sent
     assert m["subject"].startswith("AZTECA MILLING RACKS | 30 days without loads")
     assert m["to"] == list(cfg.ROUTING["TEAM-DFW"].notify_to)
     assert m["cc"] == list(cfg.ROUTING["TEAM-DFW"].notify_cc)
-    assert "Christian Mendoza, please follow up" in m["html_body"]
+    assert "Jennifer Alanis, please follow up" in m["html_body"]
 
 
 def test_an_existing_open_reactivation_deal_is_adopted_not_duplicated(env):
@@ -436,7 +479,7 @@ def test_an_existing_open_reactivation_deal_is_adopted_not_duplicated(env):
                      open_deals={5068: Deal(9148, "Coppel SA de CV", 999, 5068, 5, "open")})
     res = _run(_Hub(), _Gold([_cand(team="TEAM2", customer="COPPEL SA DE CV", days=40)]))
     o = res.outcomes[0]
-    assert (o.status, o.deal_id, o.owner) == ("adopted", 9148, "JAMES") and env.pd.writes == []
+    assert (o.status, o.deal_id, o.owner) == ("adopted", 9148, "Daniela Nava") and env.pd.writes == []
     # Operator 2026-11-03: the text says "a new deal has been created" - false for a kept deal.
     assert env.sent == []
 
@@ -505,6 +548,195 @@ def test_no_deal_at_90_days_creates_one_owned_by_sales(env):
     sales = USERS[cfg.EDUARDO.email]
     assert env.pd.writes == [("org", "NEW CO", sales, None), ("deal", "NEW CO", sales, 1001, None)]
     assert len(env.sent) == 1
+
+
+def _dfw_90_days_after_our_create(env, hub):
+    c29 = _cand(team="TEAM-DFW", customer="AZTECA MILLING RACKS", days=29)
+    _run(hub, _Gold([c29]))
+    env.sent.clear()
+    env.pd.writes.clear()
+    return _Gold([c29]), NOW + timedelta(days=61)
+
+
+def test_dfw_90_day_notice_is_sent_although_sales_already_holds_the_deal(env):
+    """Jennifer holds a DFW deal from day 29, so at day 90 there is no owner to change.
+    The team must still hear about it: once, and without a Pipedrive write."""
+    hub = _Hub()
+    gold, later = _dfw_90_days_after_our_create(env, hub)
+    preview = _run(hub, gold, live=False, record=False, now=later)
+    assert [o.status for o in preview.outcomes] == ["would_reassign"] and env.sent == []
+    res = _run(hub, gold, now=later)
+    assert [o.status for o in res.outcomes] == ["reassigned"] and env.pd.writes == []
+    (m,) = env.sent
+    assert m["subject"] == "AZTECA MILLING RACKS has been reassigned to Jennifer Alanis"
+    assert m["to"] == list(cfg.ROUTING["TEAM-DFW"].notify_to)
+    assert "please meet with <b>Christian Mendoza</b>, KAM of this account" in m["html_body"]
+    again = _run(hub, gold, now=later)
+    assert [o.status for o in again.outcomes] == ["done_before"] and len(env.sent) == 1
+
+
+def test_dfw_90_day_notice_that_fails_is_retried(env):
+    hub = _Hub()
+    gold, later = _dfw_90_days_after_our_create(env, hub)
+    env.mail_ok = False
+    with pytest.raises(runner.RunFailed):
+        _run(hub, gold, now=later)
+    env.mail_ok = True
+    res = _run(hub, gold, now=later)
+    assert [o.status for o in res.outcomes] == ["reassigned"]
+    assert env.pd.writes == [] and len(env.sent) == 2
+
+
+def test_a_dfw_deal_sales_opened_by_hand_is_still_not_mailed(env):
+    env.pd = _FakePd(orgs={"X": 1}, open_deals={1: Deal(5, "X", USERS[cfg.JENNIFER.email], 1, 5, "open")})
+    res = _run(_Hub(), _Gold([_cand(team="TEAM-DFW", customer="X", days=91)]))
+    assert res.outcomes[0].status == "already_sales" and env.pd.writes == [] and env.sent == []
+
+
+def test_our_deal_moved_to_sales_by_hand_on_another_team_is_not_mailed(env):
+    """Only a team whose Sales exec holds the deal from day 29 gets the notice-only path."""
+    hub, gold = _Hub(), _Gold([_cand(team="TEAM1", customer="X", days=29)])
+    _run(hub, gold)
+    deal = max(env.pd.deals.values(), key=lambda d: d.id)
+    moved = dataclasses.replace(deal, owner_id=USERS[cfg.MIGUEL.email])
+    env.pd.deals[deal.id] = env.pd.open_deals[deal.org_id] = moved
+    env.sent.clear()
+    res = _run(hub, gold, now=NOW + timedelta(days=61))
+    assert [o.status for o in res.outcomes] == ["already_sales"] and env.sent == []
+
+
+def _dfw_lapse(days_after_now: int) -> _Gold:
+    """A DFW customer whose last load is ``days_after_now`` days after NOW."""
+    return _Gold([_cand(team="TEAM-DFW", customer="AZTECA MILLING RACKS", days=-days_after_now)])
+
+
+def test_a_dfw_customer_that_lapses_again_before_the_notice_still_gets_it_once(env):
+    """Shipped again before day 90, our deal stayed open: the new lapse ADOPTS it."""
+    hub = _Hub()
+    _dfw_90_days_after_our_create(env, hub)
+    for shipped in (10, 200):  # two more lapses on the same open deal
+        gold = _dfw_lapse(shipped)
+        res = _run(hub, gold, now=NOW + timedelta(days=shipped + 29))
+        assert [o.status for o in res.outcomes] == ["adopted"]
+        res = _run(hub, gold, now=NOW + timedelta(days=shipped + 90))
+        assert [o.status for o in res.outcomes] == [
+            "reassigned" if shipped == 10 else "already_sales"]  # once per deal, as on every team
+    assert len(env.sent) == 1 and env.pd.writes == []
+
+
+def test_a_hand_made_dfw_deal_adopted_at_day_29_is_not_mailed_at_day_90(env):
+    env.pd = _FakePd(orgs={"X": 1}, open_deals={1: Deal(5, "X", USERS[cfg.JENNIFER.email], 1, 5, "open")})
+    hub, gold = _Hub(), _Gold([_cand(team="TEAM-DFW", customer="X", days=29)])
+    assert _run(hub, gold).outcomes[0].status == "adopted"
+    res = _run(hub, gold, now=NOW + timedelta(days=61))
+    assert res.outcomes[0].status == "already_sales" and env.sent == []
+
+
+def test_our_dfw_deal_replaced_by_a_hand_made_one_is_not_mailed(env):
+    hub = _Hub()
+    gold, later = _dfw_90_days_after_our_create(env, hub)
+    ours = max(env.pd.deals.values(), key=lambda d: d.id)
+    env.pd.deals[ours.id] = dataclasses.replace(ours, status="lost")
+    env.pd.open_deals[ours.org_id] = env.pd.deals[5] = dataclasses.replace(ours, id=5)
+    res = _run(hub, gold, now=later)
+    assert (res.outcomes[0].status, res.outcomes[0].deal_id) == ("already_sales", 5)
+    assert env.sent == []
+
+
+def test_the_log_records_who_the_deal_was_given_to(env):
+    hub = _Hub()
+    _run(hub, _Gold([_cand(team="TEAM-DFW", customer="D"), _cand(team="TEAM4", customer="F")]))
+    assert {k[1]: r["owner_to"] for k, r in hub.rows.items()} == {
+        "D": USERS[cfg.JENNIFER.email], "F": USERS[cfg.JAIME.email]}
+
+
+def test_a_mail_only_retry_does_not_rewrite_the_recorded_owner(env):
+    env.mail_ok = False
+    hub, gold = _Hub(), _Gold([_cand(team="TEAM4", customer="F")])
+    with pytest.raises(runner.RunFailed):
+        _run(hub, gold)
+    (row,) = hub.rows.values()
+    row["owner_to"] = 23420540  # created for the previous KAM
+    env.mail_ok = True
+    assert _run(hub, gold).outcomes[0].status == "created" and row["owner_to"] == 23420540
+
+
+def test_the_blocked_alert_names_the_customer_and_its_last_day(env):
+    _without(env, cfg.JENNIFER.email)
+    with pytest.raises(runner.RunFailed) as exc:
+        _run(_Hub(), _Gold([_cand(team="TEAM-DFW", customer="D", days=95),
+                            _cand(team="TEAM-DFW", customer="E", days=29)]))
+    text = str(exc.value)
+    assert f"D (by {TODAY + timedelta(days=1)})" in text and f"E (by {TODAY + timedelta(days=34)})" in text
+    assert "Other teams were not blocked" in text
+
+
+def test_the_alert_does_not_claim_other_teams_when_all_are_blocked(env):
+    _without(env, cfg.MIGUEL.email, cfg.EDUARDO.email, cfg.JENNIFER.email)
+    with pytest.raises(runner.RunFailed) as exc:
+        _run(_Hub(), _Gold([_cand()]))
+    assert "Other teams" not in str(exc.value)
+
+
+def test_the_preview_shows_a_pending_notice_even_for_a_blocked_team(env):
+    env.mail_ok = False
+    hub, gold = _Hub(), _Gold([_cand(team="TEAM-DFW", customer="D")])
+    with pytest.raises(runner.RunFailed):
+        _run(hub, gold)
+    _without(env, cfg.JENNIFER.email)
+    sent = len(env.sent)
+    with pytest.raises(runner.RunFailed) as exc:
+        _run(hub, gold, live=False, record=False)
+    assert [o.status for o in exc.value.result.outcomes] == ["would_resend_notice"]
+    assert len(env.sent) == sent
+
+
+def _without(env, *emails):
+    env.pd.placement = dataclasses.replace(
+        PLACEMENT, users={e: i for e, i in USERS.items() if e not in emails},
+        missing_users=tuple(emails))
+
+
+def test_an_inactive_login_blocks_only_its_own_team(env):
+    _without(env, cfg.JENNIFER.email)
+    hub = _Hub()
+    gold = _Gold([_cand(team="TEAM-DFW", customer="D"), _cand(team="TEAM2", customer="W", days=91)])
+    with pytest.raises(runner.RunFailed, match="TEAM-DFW.*jennifer@") as exc:
+        _run(hub, gold)
+    assert {o.customer: o.status for o in exc.value.result.outcomes} == {"D": "blocked",
+                                                                         "W": "reassigned"}
+    assert "TEAM2" not in str(exc.value)
+    assert hub.runs[-1]["status"] == "failed" and "jennifer@" in hub.runs[-1]["error"]
+    assert all(k[1] != "D" for k in hub.rows)  # not claimed, so the next run takes it
+    env.pd.placement = PLACEMENT
+    res = _run(hub, gold)
+    assert {o.customer: o.status for o in res.outcomes} == {"D": "created", "W": "done_before"}
+
+
+def test_a_blocked_team_with_nothing_due_still_raises(env):
+    _without(env, cfg.JENNIFER.email)
+    with pytest.raises(runner.RunFailed, match="TEAM-DFW"):
+        _run(_Hub(), _Gold([_cand(team="TEAM2", customer="W", days=91)]))
+    assert len(env.sent) == 1  # TEAM2 was served
+
+
+def test_a_shared_login_blocks_every_team_that_uses_it(env):
+    _without(env, cfg.EDUARDO.email)
+    with pytest.raises(runner.RunFailed) as exc:
+        _run(_Hub(), _Gold([_cand(team=t, customer=t) for t in cfg.ROUTING]))
+    assert {o.team for o in exc.value.result.outcomes if o.status == "blocked"} == {"TEAM3", "TEAM4"}
+
+
+def test_a_blocked_team_still_gets_its_pending_notice(env):
+    env.mail_ok = False
+    hub, gold = _Hub(), _Gold([_cand(team="TEAM-DFW", customer="D")])
+    with pytest.raises(runner.RunFailed):
+        _run(hub, gold)
+    env.mail_ok = True
+    _without(env, cfg.JENNIFER.email)
+    with pytest.raises(runner.RunFailed) as exc:
+        _run(hub, gold)
+    assert [o.status for o in exc.value.result.outcomes] == ["created"]
 
 
 def test_a_failed_notice_is_retried_without_a_second_owner_change(env):
@@ -677,7 +909,8 @@ def test_live_hub_statements_parse_inside_a_rolled_back_ddl():
             await conn.execute(runner.LOG_DDL)
             for sql in (runner.CLAIM_SQL, runner.CLAIM_MAIL_SQL, runner.FINISH_SQL, runner.STUCK_SQL,
                         runner.EXISTING_SQL, runner.RUN_START_SQL, runner.RUN_FINISH_SQL,
-                        runner.LOG_SQL, runner.RUNS_SQL, runner.TODAY_RUNS_SQL):
+                        runner.LOG_SQL, runner.RUNS_SQL, runner.TODAY_RUNS_SQL,
+                        runner.NOTICE_DUE_SQL):
                 await conn.prepare(sql)
         finally:
             await tx.rollback()
@@ -845,10 +1078,10 @@ def test_one_similar_org_gets_the_deal_and_its_empty_mcleod_code(env):
         1278, "similar", ((1278, "Azteca Milling"),), None)
     res = _run(_Hub(), _Gold([_cand(team="TEAM-DFW", customer="AZTECA MILLING RACKS",
                                     ids=("AZTECAT1",))]))
-    kam = USERS[cfg.CHRISTIAN.email]
+    owner = USERS[cfg.JENNIFER.email]
     assert res.outcomes[0].status == "created" and "Azteca Milling" in res.outcomes[0].note
     assert env.pd.writes == [("mcleod", 1278, "AZTECAT1"),
-                             ("deal", "AZTECA MILLING RACKS", kam, 1278, "AZTECAT1")]
+                             ("deal", "AZTECA MILLING RACKS", owner, 1278, "AZTECAT1")]
 
 
 def test_a_similar_org_with_its_own_mcleod_code_is_not_overwritten(env):

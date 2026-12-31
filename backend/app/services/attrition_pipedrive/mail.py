@@ -14,6 +14,8 @@ supersedes `space Attrition - Follow up.pdf` page 5, which said only "the KAM"):
            account reactivation
   Body:    Team, / The deal … has reached 30 days without any loads moved. A new
            deal has been created … / (KAM's name), please follow up … / Thank you,
+  (KAM's name) = the deal's owner: the KAM, except TEAM-DFW, whose KAM has no
+  Pipedrive account (``TeamRouting.deal_owner``, 2026-12-31).
   One correction: the PDF's "with you progress" is sent as "with your progress".
 
 (Deal Name) is the deal's title in Pipedrive at that moment — a hand-made deal
@@ -34,8 +36,8 @@ def subject_30_days(deal_name: str) -> str:
     return f"{deal_name} | 30 days without loads – New PipeDrive deal created for account reactivation"
 
 
-def body_30_days(deal_name: str, kam_name: str) -> str:
-    d, k, p = escape(deal_name), escape(kam_name), _paragraph_open()
+def body_30_days(deal_name: str, owner_name: str) -> str:
+    d, k, p = escape(deal_name), escape(owner_name), _paragraph_open()
     return (
         "<div>"
         f"{p}Team,</p>"

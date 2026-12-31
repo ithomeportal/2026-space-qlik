@@ -25,6 +25,10 @@ Send-once discipline (same as customer_status_email):
   ``held`` (nothing written, retaken every run) and listed in one notice to
   ``ATTRITION_PIPEDRIVE_ALERT_TO`` so a human sets ``ID_McLeod`` on the right org.
 
+A routed login that is not active in Pipedrive blocks only the teams that use it
+(2026-12-31: one departure had stopped all five for three days). Their customers
+are reported ``blocked`` and not claimed, so the next run takes them.
+
 Each customer is isolated in its own try; the RUN raises after every customer
 was attempted when any failed (cron-job-debug §4/§5), so APScheduler and the
 run log record a failure, and the alert goes out.
@@ -37,7 +41,7 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import asdict, dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any, Optional
 
 from app.clock import cst_now
@@ -141,6 +145,15 @@ SELECT team, customer, last_load_date, action, status, deal_id, org_id
  WHERE last_load_date >= $1
 """
 
+# Decided per DEAL, not per lapse: a customer that ships again and lapses again
+# ADOPTS our still-open deal under a new last_load_date.
+NOTICE_DUE_SQL = """
+SELECT COALESCE(BOOL_OR(action = 'create' AND status IN ('created', 'mail_failed')), FALSE)
+   AND NOT COALESCE(BOOL_OR(action = 'reassign' AND status = 'reassigned'), FALSE)
+  FROM attrition_pipedrive_log
+ WHERE team = $1 AND deal_id = $2
+"""
+
 RUN_START_SQL = """
 INSERT INTO attrition_pipedrive_runs (run_date, mode, status) VALUES ($1, $2, 'running')
 RETURNING id
@@ -208,6 +221,8 @@ class RunResult:
     feed_as_of: Optional[str]
     outcomes: list[Outcome] = field(default_factory=list)
     skipped_teams: list[dict] = field(default_factory=list)
+    # team → its routed logins that are not active in Pipedrive
+    blocked_teams: dict[str, list[str]] = field(default_factory=dict)
 
     def counts(self) -> dict[str, int]:
         out: dict[str, int] = {}
@@ -225,7 +240,7 @@ class RunResult:
         return {
             "mode": self.mode, "today": self.today, "feed_as_of": self.feed_as_of,
             "counts": self.counts(), "outcomes": [asdict(o) for o in self.outcomes],
-            "skipped_teams": self.skipped_teams,
+            "skipped_teams": self.skipped_teams, "blocked_teams": self.blocked_teams,
         }
 
 
@@ -271,6 +286,11 @@ def plan(cands: list[Candidate]) -> tuple[list[tuple[Candidate, str]], list[dict
     return due, skipped
 
 
+def blocked_teams(missing_users: tuple[str, ...]) -> dict[str, list[str]]:
+    missing = frozenset(missing_users)
+    return {t: sorted(r.logins & missing) for t, r in cfg.ROUTING.items() if r.logins & missing}
+
+
 def _key(team: str, customer: str, last: date, action: str) -> tuple:
     return (team, customer, last, action)
 
@@ -284,6 +304,7 @@ class _Ctx:
                  existing: dict[tuple, dict]):
         self.app, self.hub, self.pd, self.p, self.live = app, hub, pd, p, live
         self.existing = existing
+        self.blocked = blocked_teams(p.missing_users)
 
     def name(self, user_id: Optional[int]) -> Optional[str]:
         return self.p.user_names.get(user_id) if user_id is not None else None
@@ -348,8 +369,8 @@ async def _org_for(ctx: _Ctx, c: Candidate, o: Outcome, owner_id: int) -> tuple[
 
 async def _do_create(ctx: _Ctx, c: Candidate, o: Outcome) -> None:
     route = cfg.ROUTING[c.team]
-    kam_id = ctx.p.users[route.kam.email]
-    org_id, note = await _org_for(ctx, c, o, kam_id)
+    owner_id = ctx.p.users[route.owner.email]
+    org_id, note = await _org_for(ctx, c, o, owner_id)
     o.org_id = org_id
     existing = await ctx.pd.open_reactivation_deal(ctx.p, org_id) if org_id else None
     if existing is not None:
@@ -358,16 +379,16 @@ async def _do_create(ctx: _Ctx, c: Candidate, o: Outcome) -> None:
         o.note = "open REACTIVATION deal already exists — kept as is"
         return
     if not ctx.live:
-        o.status, o.owner, o.deal_title = "would_create", route.kam.name, c.customer
+        o.status, o.owner, o.deal_title = "would_create", route.owner.name, c.customer
         o.note = "; ".join(x for x in (note, "30-day e-mail") if x)
         return
     o.write_in_flight = True
     deal = await ctx.pd.create_deal(
-        ctx.p, title=c.customer, org_id=org_id, owner_id=kam_id,
+        ctx.p, title=c.customer, org_id=org_id, owner_id=owner_id,
         mcleod_id=c.mcleod_ids[0] if c.mcleod_ids else None,
     )
     o.write_in_flight = False
-    o.deal_id, o.deal_title, o.owner = deal.id, deal.title, route.kam.name
+    o.deal_id, o.deal_title, o.owner = deal.id, deal.title, route.owner.name
     o.note = note
     sent = await _send_30_day_notice(c, deal.title)
     o.status = "created" if sent.get("sent") else "mail_failed"
@@ -408,8 +429,19 @@ async def _send_notice(c: Candidate, deal_title: str) -> dict:
 
 
 async def _send_30_day_notice(c: Candidate, deal_title: str) -> dict:
-    kam = cfg.ROUTING[c.team].kam.name
-    return await _mail_team(c, subject_30_days(deal_title), body_30_days(deal_title, kam))
+    # It asks for the deal to be updated in Pipedrive, so it names whoever holds the deal.
+    owner = cfg.ROUTING[c.team].owner.name
+    return await _mail_team(c, subject_30_days(deal_title), body_30_days(deal_title, owner))
+
+
+async def _notice_only_due(ctx: _Ctx, c: Candidate, deal: Deal) -> bool:
+    """Sales owns the deal only because this job gave it to them at day 29.
+
+    There is no owner to change at day 90, but the team has not been told yet.
+    """
+    route = cfg.ROUTING[c.team]
+    return route.owner == route.sales and bool(
+        await ctx.hub.fetchval(NOTICE_DUE_SQL, c.team, deal.id))
 
 
 async def _do_reassign(ctx: _Ctx, c: Candidate, o: Outcome) -> None:
@@ -417,14 +449,17 @@ async def _do_reassign(ctx: _Ctx, c: Candidate, o: Outcome) -> None:
     sales_id = ctx.p.users[route.sales.email]
     deal, org_id = await _deal_to_reassign(ctx, c)
     o.org_id = org_id
-    if deal is not None and deal.owner_id == sales_id:
+    already_sales = deal is not None and deal.owner_id == sales_id
+    notice_only = already_sales and await _notice_only_due(ctx, c, deal)
+    if already_sales and not notice_only:
         o.status, o.deal_id, o.deal_title, o.owner = "already_sales", deal.id, deal.title, route.sales.name
         o.note = "deal already owned by Sales — no change, no e-mail"
         return
     if not ctx.live:
         o.status, o.owner = "would_reassign", route.sales.name
         o.deal_id, o.deal_title = (deal.id, deal.title) if deal else (None, c.customer)
-        o.note = (f"owner {ctx.name(deal.owner_id)} → {route.sales.name}; e-mail"
+        o.note = ("Sales holds the deal since day 29 — e-mail only" if notice_only
+                  else f"owner {ctx.name(deal.owner_id)} → {route.sales.name}; e-mail"
                   if deal else "no open deal — would create one owned by Sales; e-mail")
         return
     if deal is None:
@@ -435,6 +470,8 @@ async def _do_reassign(ctx: _Ctx, c: Candidate, o: Outcome) -> None:
             mcleod_id=c.mcleod_ids[0] if c.mcleod_ids else None,
         )
         o.note = "; ".join(x for x in (note, "deal created for Sales") if x)
+    elif notice_only:
+        o.note = "Sales holds the deal since day 29 — e-mail only"
     else:
         from_name = ctx.name(deal.owner_id)
         o.owner_from_id, o.deal_id, o.deal_title = deal.owner_id, deal.id, deal.title
@@ -457,7 +494,7 @@ async def _retry_mail(ctx: _Ctx, c: Candidate, o: Outcome) -> bool:
     o.deal_id, o.deal_title = row["deal_id"], row["deal_title"]
     title = row["deal_title"] or c.customer
     if o.action == CREATE:
-        o.owner = cfg.ROUTING[c.team].kam.name
+        o.owner = cfg.ROUTING[c.team].owner.name
         sent = await _send_30_day_notice(c, title)
         o.status = "created" if sent.get("sent") else "mail_failed"
     else:
@@ -469,14 +506,18 @@ async def _retry_mail(ctx: _Ctx, c: Candidate, o: Outcome) -> bool:
     return True
 
 
-async def _finish(ctx: _Ctx, c: Candidate, o: Outcome) -> None:
+async def _finish(ctx: _Ctx, c: Candidate, o: Outcome, *, mail_only: bool = False) -> None:
     owner_to = ctx.p.users.get(
-        (cfg.ROUTING[c.team].sales if o.action == REASSIGN else cfg.ROUTING[c.team].kam).email
-    ) if o.status in ("created", "reassigned", "mail_failed") else None
+        (cfg.ROUTING[c.team].sales if o.action == REASSIGN else cfg.ROUTING[c.team].owner).email
+    ) if o.status in ("created", "reassigned", "mail_failed") and not mail_only else None
     await ctx.hub.execute(
         FINISH_SQL, c.team, c.customer, c.last_load_date, o.action, o.status,
         o.org_id, o.deal_id, o.deal_title, o.owner_from_id, owner_to, o.note or None, o.error,
     )
+
+
+def _blocked_note(logins: list[str]) -> str:
+    return f"not active in Pipedrive: {', '.join(logins)}"
 
 
 async def _act(ctx: _Ctx, c: Candidate, kind: str) -> Outcome:
@@ -489,15 +530,22 @@ async def _act(ctx: _Ctx, c: Candidate, kind: str) -> Outcome:
     if prior and prior["status"] not in ("failed", "mail_failed", "held"):
         o.status, o.deal_id = "done_before", prior.get("deal_id")
         return o
+    mail_pending = prior is not None and prior["status"] == "mail_failed"
+    if mail_pending and not ctx.live:
+        o.status, o.deal_id = "would_resend_notice", prior.get("deal_id")
+        return o
+    if c.team in ctx.blocked and not mail_pending:
+        o.status, o.error = "blocked", _blocked_note(ctx.blocked[c.team])
+        return o
     if not ctx.live:
         try:
             await (_do_create if kind == CREATE else _do_reassign)(ctx, c, o)
         except OrgHeld as h:
             o.status, o.note = "would_hold", _held_note(c, h)
         return o
-    if prior and prior["status"] == "mail_failed":
+    if mail_pending:
         if await _retry_mail(ctx, c, o):
-            await _finish(ctx, c, o)
+            await _finish(ctx, c, o, mail_only=True)
         return o
     if await ctx.hub.fetchval(CLAIM_SQL, c.team, c.customer, c.last_load_date, kind,
                               c.days_since) is None:
@@ -526,6 +574,34 @@ def _definitely_rejected(e: Exception) -> bool:
     return isinstance(e, PipedriveError) and e.status is not None and 400 <= e.status < 500
 
 
+def _last_day(o: Outcome) -> date:
+    """After this day the customer is outside its window and is never acted on."""
+    limit = cfg.CREATE_MAX_DAYS if o.action == CREATE else cfg.REASSIGN_MAX_DAYS
+    return date.fromisoformat(o.last_load_date) + timedelta(days=limit)
+
+
+def _blocked_summary(result: RunResult) -> list[str]:
+    """One line per blocked team, naming its waiting customers and their last day."""
+    out = []
+    for team, logins in result.blocked_teams.items():
+        waiting = [f"{o.customer} (by {_last_day(o)})" for o in result.outcomes
+                   if o.team == team and o.status == "blocked"]
+        out.append(f"{team} blocked, {_blocked_note(logins)}; waiting: {', '.join(waiting) or 'nobody'}")
+    return out
+
+
+def _failure_message(result: RunResult) -> str:
+    parts = _blocked_summary(result)
+    if parts and len(parts) < len(cfg.ROUTING):
+        parts.append("Other teams were not blocked")
+    failures = result.failures
+    if failures:
+        parts.append(
+            f"{len(failures)} of {len(result.outcomes)} actions failed: "
+            + "; ".join(f"{o.action} {o.team}/{o.customer} [{o.status}] {o.error}" for o in failures))
+    return "; ".join(parts)
+
+
 async def run_daily(app, *, live: bool, record: bool = True,
                     now: Optional[datetime] = None) -> RunResult:
     """The 04:00 CST job (and, with ``live=False, record=False``, the admin preview)."""
@@ -547,6 +623,7 @@ async def run_daily(app, *, live: bool, record: bool = True,
             }
             pd = PipedriveClient(settings.PIPEDRIVE_DOMAIN, settings.PIPEDRIVE_API_TOKEN)
             ctx = _Ctx(app, hub, pd, await pd.resolve(), live, existing)
+            result.blocked_teams = ctx.blocked
             for c, kind in due:
                 try:
                     result.outcomes.append(await _act(ctx, c, kind))
@@ -579,18 +656,14 @@ async def run_daily(app, *, live: bool, record: bool = True,
         except Exception as e:  # noqa: BLE001 — the notice must not fail the run
             logger.error("held-customers notice failed: %s", e)
     failures = result.failures
+    problems = _blocked_summary(result) + [f"{o.team}/{o.customer}: {o.error}" for o in failures]
     if run_id is not None:
         await hub.execute(
-            RUN_FINISH_SQL, run_id, "failed" if failures else ("ok" if live else "dry_run"),
-            json.dumps(result.counts()),
-            "; ".join(f"{o.team}/{o.customer}: {o.error}" for o in failures)[:1000] or None,
+            RUN_FINISH_SQL, run_id, "failed" if problems else ("ok" if live else "dry_run"),
+            json.dumps(result.counts()), "; ".join(problems)[:1000] or None,
         )
-    if failures:
-        raise RunFailed(
-            f"{len(failures)} of {len(result.outcomes)} actions failed: "
-            + "; ".join(f"{o.action} {o.team}/{o.customer} [{o.status}] {o.error}" for o in failures),
-            result,
-        )
+    if problems:
+        raise RunFailed(_failure_message(result), result)
     return result
 
 
